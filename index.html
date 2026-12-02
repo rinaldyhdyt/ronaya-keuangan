@@ -114,6 +114,7 @@ details summary{cursor:pointer;font-weight:600;padding:4px 0}
 .mk{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:6px;background:var(--soft);color:var(--accent);margin-right:6px}
 h2.sec{margin:26px 0 12px}
 .scroll{overflow-x:auto}
+body.r-viewer [data-need=edit],body:not(.r-admin) [data-need=admin]{display:none!important}
 .empty{text-align:center;padding:48px 20px}.empty ol{display:inline-grid;text-align:left;gap:8px;margin:14px 0 0;padding-left:20px}
 @media(max-width:960px){.app{grid-template-columns:minmax(0,1fr)}.side{position:static;height:auto;padding:14px 16px 6px;gap:10px}.side img{width:112px;margin:0 4px}.nav{display:flex;overflow-x:auto;gap:4px;padding-bottom:6px;scrollbar-width:none}.nav::-webkit-scrollbar{display:none}.nav a{flex:none;padding:9px 12px}.nav a svg{display:none}.side .foot{display:none}.hero{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){table{font-size:13.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:8em;margin-inline-start:-8.5em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}.card{padding:18px}}
@@ -650,7 +651,9 @@ function P_(m, c = 'all') { if (!locked(m)) return produk(S, m, c); const k = S.
 function chk(m) { return locked(m) ? [] : checks(S, m); }
 function allHolds() { let n = 0; for (const m of months()) n += holds(chk(m)).length; return n; }
 
-let kindSel = 'biaya', chSel = 'all';
+let kindSel = 'biaya', chSel = 'all', ROLE = 'admin', ME = '';
+const canEdit = () => ROLE === 'admin' || ROLE === 'staf', isAdmin = () => ROLE === 'admin';
+const ROLE_NAME = { admin: 'Admin', staf: 'Staf', viewer: 'Lihat saja' };
 const chSeg = () => `<div class="seg" style="margin:0">${[['all', 'Gabungan'], ['tt', 'TikTok'], ['sp', 'Shopee']].map(([k, t]) => `<button class="${k === chSel ? 'on' : ''}" data-act="chsel" data-c="${k}">${t}</button>`).join('')}</div>`;
 const IC = {
   ringkasan: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
@@ -662,18 +665,21 @@ const IC = {
   master: '<path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4"/>'
 };
 const ROUTES = [['ringkasan', 'Ringkasan'], ['import', 'Import data'], ['temuan', 'Temuan'], ['laba', 'Laba rugi'], ['produk', 'Produk'], ['keuangan', 'Posisi uang'], ['master', 'Input & master']];
+const VIEWS = { ringkasan: vDash, import: vImport, temuan: vTemuan, laba: vLaba, produk: vProduk, keuangan: vKeu, master: vMaster };
 const icon = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
 const head = (t, p, act = '') => `<div class="ph"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div>${act ? `<div class="row">${act}</div>` : ''}</div>`;
 const hasFin = (m, c) => Object.values(S.fin).some(r => M(r.sd) === m && (!c || chOf(r) === c));
 
 function render() {
+  if (!db) return;
   fillMonths();
   const route = (location.hash || '#ringkasan').slice(1);
   const nh = allHolds();
-  $('#nav').innerHTML = ROUTES.map(([k, t]) => `<a href="#${k}" class="${k === route ? 'on' : ''}">${icon(k)}<span>${t}</span>${k === 'temuan' && nh ? `<span class="dot">${nh}</span>` : ''}</a>`).join('');
+  $('#nav').innerHTML = ROUTES.filter(r => !r[2] || r[2] === ROLE).map(([k, t]) => `<a href="#${k}" class="${k === route ? 'on' : ''}">${icon(k)}<span>${t}</span>${k === 'temuan' && nh ? `<span class="dot">${nh}</span>` : ''}</a>`).join('');
   const h = holds(chk(cur)).length;
   $('#status').innerHTML = !hasFin(cur) && !locked(cur) ? '<span class="pill lock">Belum ada data bulan ini</span>' : locked(cur) ? '<span class="pill lock">Sudah tutup buku</span>' : h ? `<a href="#temuan" style="text-decoration:none"><span class="pill hold">${h} perlu dicek</span></a>` : '<span class="pill ok">Semua data cocok</span>';
-  const v = { ringkasan: vDash, import: vImport, temuan: vTemuan, laba: vLaba, produk: vProduk, keuangan: vKeu, master: vMaster }[route] || vDash;
+  document.body.className = 'r-' + ROLE;
+  const v = VIEWS[route] || vDash;
   $('#view').innerHTML = (flash ? `<div class="msg ${flash.ok ? 'ok' : ''}">${esc(flash.t)}</div>` : '') + v();
   flash = null;
   const on = document.querySelector('.nav a.on'); if (on && window.innerWidth <= 960) on.parentNode.scrollLeft = on.offsetLeft - 16;
@@ -719,9 +725,9 @@ function vImport() {
   const hp = Object.keys(S.hpp).length;
   const tile = (ok, name, detail) => `<div class="file ${ok ? 'done' : 'miss'}"><div class="st">${ok ? '✓ Sudah masuk' : '○ Belum ada'}</div><b>${name}</b><span>${detail}</span></div>`;
   return head('Import data', 'Tarik file ekspor TikTok Shop, Shopee, dan spreadsheet HPP ke sini. Jenis file dan marketplace-nya dikenali otomatis, data yang sudah pernah masuk dilewati, dan format yang berubah ditolak.') +
-  `<label class="drop" id="drop" for="files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m0 0l-4 4m4-4l4 4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><b>Tarik file .xlsx atau .csv ke sini</b><span class="muted small">atau klik untuk memilih · boleh banyak sekaligus, campur TikTok dan Shopee</span><input id="files" type="file" accept=".xlsx,.xls,.csv" multiple style="display:none"></label>
+  `${canEdit() ? '' : '<div class="msg ok">Akun Anda hanya bisa melihat laporan. Import data dilakukan oleh admin atau staf.</div>'}<label class="drop" id="drop" for="files" data-need="edit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m0 0l-4 4m4-4l4 4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><b>Tarik file .xlsx atau .csv ke sini</b><span class="muted small">atau klik untuk memilih · boleh banyak sekaligus, campur TikTok dan Shopee</span><input id="files" type="file" accept=".xlsx,.xls,.csv" multiple style="display:none"></label>
   ${window.XLSX ? '' : '<div class="msg">Pembaca Excel belum termuat. Periksa koneksi lalu muat ulang halaman.</div>'}
-  ${staged.length ? `<div class="card"><h2>Siap disimpan</h2>${staged.map(stagedCard).join('')}<div class="row" style="margin-top:16px"><button data-act="commit" ${busy || staged.every(s => s.r.error) ? 'disabled' : ''}>${busy ? 'Menyimpan…' : 'Simpan semua'}</button><button class="ghost" data-act="clear">Batal</button></div></div>` : ''}
+  ${staged.length ? `<div class="card" data-need="edit"><h2>Siap disimpan</h2>${staged.map(stagedCard).join('')}<div class="row" style="margin-top:16px"><button data-act="commit" ${busy || staged.every(s => s.r.error) ? 'disabled' : ''}>${busy ? 'Menyimpan…' : 'Simpan semua'}</button><button class="ghost" data-act="clear">Batal</button></div></div>` : ''}
   <h2 class="sec">Kelengkapan ${esc(mName(m))} · TikTok Shop</h2><div class="files">
    ${tile(tt.fin, 'Keuangan', tt.fin ? tt.fin + ' transaksi cair' : 'Transaksi → Selesai')}
    ${tile(tt.ord, 'Pesanan', tt.ord ? tt.ord + ' pesanan dibuat' : 'Pesanan → Ekspor')}
@@ -779,6 +785,7 @@ async function readFiles(files) {
   render();
 }
 async function commit() {
+  if (!canEdit()) { note('Akun Anda tidak punya izin import.'); return render(); }
   busy = true; render();
   const keys = new Set(), cfg = new Set(); let log = [];
   for (const s of staged) {
@@ -828,10 +835,10 @@ function vTemuan() {
   const codes = Object.keys(S.hpp).sort();
   const dlist = `<datalist id="codes">${codes.map(c => `<option value="${esc(c)}">${esc(S.hpp[c].name + ' — ' + S.hpp[c].w)}</option>`).join('')}</datalist>`;
   const blocks = months().map(m => {
-    if (locked(m)) return `<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(mName(m))}</h2><span class="row"><span class="pill lock">Tutup buku ${esc(String(S.locks[m].at || '').slice(0, 10))}</span><button class="ghost sm" data-act="unlock" data-m="${m}">Buka kunci</button></span></div></div>`;
+    if (locked(m)) return `<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(mName(m))}</h2><span class="row"><span class="pill lock">Tutup buku ${esc(String(S.locks[m].at || '').slice(0, 10))}${S.locks[m].by ? ' · ' + esc(S.locks[m].by) : ''}</span><button class="ghost sm" data-act="unlock" data-m="${m}" data-need="admin">Buka kunci</button></span></div></div>`;
     if (!hasFin(m)) return '';
     const ck = chk(m), h = holds(ck);
-    return `<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">${esc(mName(m))}</h2><span class="row">${h.length ? `<span class="pill hold">${h.length} perlu diselesaikan</span>` : '<span class="pill ok">Siap ditutup</span>'}<button class="sm" data-act="lock" data-m="${m}" ${h.length ? 'disabled' : ''}>Tutup buku</button></span></div>
+    return `<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">${esc(mName(m))}</h2><span class="row">${h.length ? `<span class="pill hold">${h.length} perlu diselesaikan</span>` : '<span class="pill ok">Siap ditutup</span>'}<button class="sm" data-act="lock" data-m="${m}" data-need="edit" ${h.length ? 'disabled' : ''}>Tutup buku</button></span></div>
     ${ck.length ? ck.map(c => `<div class="find"><span class="pill ${c.ack ? 'ok' : c.lvl === 'tahan' ? 'hold' : 'info'}">${c.ack ? 'Sudah dicek' : c.lvl === 'tahan' ? 'Tahan' : 'Info'}</span><div><div class="t">${esc(c.title)}</div><div class="d">${esc(fmtNums(c.detail))}</div>${c.ack && S.acks[c.key].note ? `<div class="d">Catatan: ${esc(S.acks[c.key].note)}</div>` : ''}</div>${fixUi(c)}</div>`).join('') : '<p class="muted" style="margin:8px 0 0">Tidak ada temuan.</p>'}</div>`;
   }).join('');
   return head('Temuan', 'Data yang meragukan ditahan di sini, bukan dihitung diam-diam. Bulan bisa ditutup setelah semua yang berstatus Tahan diselesaikan.') + dlist + (blocks || '<div class="card muted">Belum ada data.</div>');
@@ -840,9 +847,9 @@ const fmtNums = s => String(s).replace(/(?<![\d\-.])-?\d{4,}(?![\d\-])/g, x => /
 function fixUi(c) {
   if (c.ack || !c.fix) return '';
   const k = esc(c.key);
-  if (c.fix.kind === 'sku') return `<div class="a"><input list="codes" placeholder="Pilih Kode Variasi HPP" data-skuin="${esc(c.fix.sku)}" style="min-width:min(100%,300px)"><button class="sm" data-act="mapsku" data-sku="${esc(c.fix.sku)}">Samakan SKU</button></div>`;
-  if (c.fix.kind === 'type') return `<div class="a"><select data-tyin="${esc(c.fix.ty)}">${Object.entries(TX_CLASS).map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('')}</select><button class="sm" data-act="setty" data-ty="${esc(c.fix.ty)}">Simpan</button></div>`;
-  if (c.fix.kind === 'ack') return `<div class="a"><input placeholder="Catatan (opsional)" data-ackin="${k}" style="min-width:min(100%,240px)"><button class="sm ghost" data-act="ack" data-key="${k}">Tandai sudah dicek</button></div>`;
+  if (c.fix.kind === 'sku') return `<div class="a" data-need="edit"><input list="codes" placeholder="Pilih Kode Variasi HPP" data-skuin="${esc(c.fix.sku)}" style="min-width:min(100%,300px)"><button class="sm" data-act="mapsku" data-sku="${esc(c.fix.sku)}">Samakan SKU</button></div>`;
+  if (c.fix.kind === 'type') return `<div class="a" data-need="edit"><select data-tyin="${esc(c.fix.ty)}">${Object.entries(TX_CLASS).map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('')}</select><button class="sm" data-act="setty" data-ty="${esc(c.fix.ty)}">Simpan</button></div>`;
+  if (c.fix.kind === 'ack') return `<div class="a" data-need="edit"><input placeholder="Catatan (opsional)" data-ackin="${k}" style="min-width:min(100%,240px)"><button class="sm ghost" data-act="ack" data-key="${k}">Tandai sudah dicek</button></div>`;
   return '';
 }
 
@@ -954,7 +961,7 @@ function vMaster() {
 function mInput() {
   const m = cur, list = entriesIn(S, m).sort((a, b) => a.d < b.d ? 1 : -1), lk = locked(m);
   const tot = k => list.filter(e => e.k === k).reduce((a, e) => a + e.amt, 0);
-  return `<div class="card"><h2>Catat transaksi</h2>
+  return `<div class="card" data-need="edit"><h2>Catat transaksi</h2>
   <form id="entform" data-k="${kindSel}">
    <div class="seg" id="kseg">${Object.entries(KINDS).map(([k, t]) => `<button type="button" class="${k === kindSel ? 'on' : ''}" data-kind="${k}">${t}</button>`).join('')}</div>
    <p class="small muted" id="khint" style="margin:-6px 0 14px">${KHINT[kindSel]}</p>
@@ -969,13 +976,13 @@ function mInput() {
    </div></form>${lk ? '<p class="small neg" style="margin:10px 0 0">Bulan ini sudah tutup buku.</p>' : ''}</div>
   <div class="kpis">${Object.entries(KINDS).map(([k, t]) => `<div class="kpi"><small>${t}</small><b>${rp(tot(k))}</b></div>`).join('')}</div>
   <div class="card"><h2>Transaksi ${esc(mName(m))} <small>${list.length} catatan, belum termasuk biaya rutin</small></h2>
-  ${list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Tanggal</th><th>Jenis</th><th>Kategori</th><th>Catatan</th><th class="n">Nominal</th><th></th></tr></thead><tbody>${list.map(e => `<tr><td>${esc(e.d)}</td><td>${esc(KINDS[e.k])}</td><td>${esc(e.k === 'modal' ? (e.tuj === 'iklan' ? 'Top-up iklan' : 'Umum') : e.k === 'topup' ? CH[e.mk] || '' : e.cat || '')}</td><td>${esc(e.note)}</td><td class="n">${rp(e.amt)}</td><td class="n">${lk ? '' : `<button class="ghost sm" data-act="delent" data-id="${esc(e.id)}">Hapus</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada transaksi bulan ini.</p>'}</div>`;
+  ${list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Tanggal</th><th>Jenis</th><th>Kategori</th><th>Catatan</th><th class="n">Nominal</th><th>Oleh</th><th></th></tr></thead><tbody>${list.map(e => `<tr><td>${esc(e.d)}</td><td>${esc(KINDS[e.k])}</td><td>${esc(e.k === 'modal' ? (e.tuj === 'iklan' ? 'Top-up iklan' : 'Umum') : e.k === 'topup' ? CH[e.mk] || '' : e.cat || '')}</td><td>${esc(e.note)}</td><td class="n">${rp(e.amt)}</td><td class="small muted">${esc(e.by || '')}</td><td class="n">${lk ? '' : `<button class="ghost sm" data-need="edit" data-act="delent" data-id="${esc(e.id)}">Hapus</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada transaksi bulan ini.</p>'}</div>`;
 }
 function mRutin() {
   const list = Object.entries(S.rec).sort((a, b) => a[1].from < b[1].from ? 1 : -1);
-  return `<div class="card"><h2>Tambah biaya rutin</h2><p class="small muted" style="margin-top:-6px">Masuk otomatis setiap bulan sejak bulan mulai. Untuk mengubah nominal, pakai "Ubah mulai" supaya bulan sebelumnya tidak berubah.</p>
+  return `<div class="card" data-need="edit"><h2>Tambah biaya rutin</h2><p class="small muted" style="margin-top:-6px">Masuk otomatis setiap bulan sejak bulan mulai. Untuk mengubah nominal, pakai "Ubah mulai" supaya bulan sebelumnya tidak berubah.</p>
   <form class="form" id="recform"><label>Kategori<select id="r_c">${S.cats.map(c => `<option>${esc(c)}</option>`).join('')}</select></label><label>Nominal per bulan<input id="r_a" class="money" inputmode="numeric" placeholder="Rp 0" required></label><label>Mulai bulan<input type="month" id="r_f" value="${cur}" required></label><label>Catatan<input id="r_n" placeholder="Opsional"></label><button type="submit">Tambah</button></form></div>
-  <div class="card"><h2>Daftar biaya rutin</h2>${list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Kategori</th><th>Catatan</th><th>Berlaku</th><th class="n">Per bulan</th><th></th></tr></thead><tbody>${list.map(([id, r]) => `<tr><td>${esc(r.cat)}</td><td>${esc(r.note)}</td><td>${esc(mName(r.from))} – ${r.to ? esc(mName(r.to)) : 'sekarang'}</td><td class="n">${rp(r.amt)}</td><td>${r.to ? '' : `<span class="row"><input class="money" inputmode="numeric" placeholder="Nominal baru" data-recin="${esc(id)}" style="width:140px"><button class="ghost sm" data-act="recchg" data-id="${esc(id)}">Ubah mulai ${esc(mName(cur))}</button><button class="ghost sm" data-act="recstop" data-id="${esc(id)}">Hentikan</button></span>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada biaya rutin.</p>'}</div>`;
+  <div class="card"><h2>Daftar biaya rutin</h2>${list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Kategori</th><th>Catatan</th><th>Berlaku</th><th class="n">Per bulan</th><th></th></tr></thead><tbody>${list.map(([id, r]) => `<tr><td>${esc(r.cat)}</td><td>${esc(r.note)}</td><td>${esc(mName(r.from))} – ${r.to ? esc(mName(r.to)) : 'sekarang'}</td><td class="n">${rp(r.amt)}</td><td>${r.to ? '' : `<span class="row" data-need="edit"><input class="money" inputmode="numeric" placeholder="Nominal baru" data-recin="${esc(id)}" style="width:140px"><button class="ghost sm" data-act="recchg" data-id="${esc(id)}">Ubah mulai ${esc(mName(cur))}</button><button class="ghost sm" data-act="recstop" data-id="${esc(id)}">Hentikan</button></span>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada biaya rutin.</p>'}</div>`;
 }
 function mHpp() {
   const codes = Object.keys(S.hpp).sort();
@@ -986,17 +993,17 @@ function mHpp() {
 }
 function mSku() {
   const e = Object.entries(S.skumap);
-  return `<div class="card"><p class="small muted" style="margin-top:0">Pasangan Seller SKU TikTok ke Kode Variasi HPP. Pasangan baru dibuat dari halaman <a href="#temuan">Temuan</a>.</p>${e.length ? `<table class="stack"><thead><tr><th>Seller SKU di TikTok</th><th>Kode Variasi HPP</th><th></th></tr></thead><tbody>${e.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td><td class="n"><button class="ghost sm" data-act="unmap" data-sku="${esc(a)}">Hapus</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted" style="margin:0">Belum ada pemetaan.</p>'}</div>`;
+  return `<div class="card"><p class="small muted" style="margin-top:0">Pasangan Seller SKU TikTok ke Kode Variasi HPP. Pasangan baru dibuat dari halaman <a href="#temuan">Temuan</a>.</p>${e.length ? `<table class="stack"><thead><tr><th>Seller SKU di TikTok</th><th>Kode Variasi HPP</th><th></th></tr></thead><tbody>${e.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td><td class="n"><button class="ghost sm" data-need="edit" data-act="unmap" data-sku="${esc(a)}">Hapus</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted" style="margin:0">Belum ada pemetaan.</p>'}</div>`;
 }
 function mJenis() {
   const tys = [...new Set(Object.values(S.fin).map(r => r.ty).concat(Object.keys(TX_DEFAULT)))].sort();
-  return `<div class="card"><p class="small muted" style="margin-top:0">Cara tiap jenis transaksi TikTok diperlakukan dalam laba. Ubah hanya kalau yakin.</p><table class="stack"><thead><tr><th>Jenis transaksi</th><th>Perlakuan</th></tr></thead><tbody>${tys.map(t => `<tr><td>${esc(t)}</td><td><select data-act2="tyset" data-ty="${esc(t)}">${['', ...Object.keys(TX_CLASS)].map(v => `<option value="${v}"${(cls(S, t) || '') === v ? ' selected' : ''}>${v ? esc(TX_CLASS[v]) : 'Belum diklasifikasikan'}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="card"><p class="small muted" style="margin-top:0">Cara tiap jenis transaksi TikTok diperlakukan dalam laba. Ubah hanya kalau yakin.</p><table class="stack"><thead><tr><th>Jenis transaksi</th><th>Perlakuan</th></tr></thead><tbody>${tys.map(t => `<tr><td>${esc(t)}</td><td><select data-act2="tyset" data-ty="${esc(t)}" ${isAdmin() ? '' : 'disabled'}>${['', ...Object.keys(TX_CLASS)].map(v => `<option value="${v}"${(cls(S, t) || '') === v ? ' selected' : ''}>${v ? esc(TX_CLASS[v]) : 'Belum diklasifikasikan'}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>`;
 }
 function mSet() {
   const f = v => fmt.format(N(v) || 0);
-  return `<div class="grid"><div class="card"><h2>Saldo awal</h2><p class="small muted" style="margin-top:-6px">Saldo sebelum data pertama yang diimport. Saldo awal Shopee terisi otomatis dari laporan Saldo Penjual; isi hanya kalau perlu dikoreksi.</p><form class="form" id="setform"><label>Saldo awal TikTok<input id="s_tt" class="money" inputmode="numeric" value="${f(S.set.saldoTT)}"></label><label>Saldo awal rekening<input id="s_rk" class="money" inputmode="numeric" value="${f(S.set.saldoRek)}"></label><label>Saldo awal Shopee<input id="s_sp" class="money" inputmode="numeric" placeholder="Otomatis dari laporan" value="${S.set.saldoSP == null || S.set.saldoSP === '' ? '' : f(S.set.saldoSP)}"></label><button type="submit">Simpan</button></form></div>
-  <div class="card"><h2>Backup data</h2><p class="small muted" style="margin-top:-6px">Unduh seluruh data aplikasi sebagai satu file JSON, atau pulihkan dari file backup. Memulihkan menimpa data dengan isi file.</p><div class="row"><button class="ghost" data-act="backup">Unduh backup</button><label class="ghost" style="display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border:1px solid var(--line);border-radius:10px;cursor:pointer;color:var(--ink);background:var(--panel)">Pulihkan dari file<input id="restore" type="file" accept=".json" style="display:none"></label></div></div>
-  <div class="card"><h2>Kategori biaya</h2><p class="small muted" style="margin-top:-6px">Pisahkan dengan koma.</p><form class="form" id="catform"><label>Kategori<input id="c_l" value="${esc(S.cats.join(', '))}"></label><button type="submit">Simpan</button></form></div></div>`;
+  return `<div class="grid"><div class="card" data-need="admin"><h2>Saldo awal</h2><p class="small muted" style="margin-top:-6px">Saldo sebelum data pertama yang diimport. Saldo awal Shopee terisi otomatis dari laporan Saldo Penjual; isi hanya kalau perlu dikoreksi.</p><form class="form" id="setform"><label>Saldo awal TikTok<input id="s_tt" class="money" inputmode="numeric" value="${f(S.set.saldoTT)}"></label><label>Saldo awal rekening<input id="s_rk" class="money" inputmode="numeric" value="${f(S.set.saldoRek)}"></label><label>Saldo awal Shopee<input id="s_sp" class="money" inputmode="numeric" placeholder="Otomatis dari laporan" value="${S.set.saldoSP == null || S.set.saldoSP === '' ? '' : f(S.set.saldoSP)}"></label><button type="submit">Simpan</button></form></div>
+  <div class="card" data-need="edit"><h2>Backup data</h2><p class="small muted" style="margin-top:-6px">Unduh seluruh data aplikasi sebagai satu file JSON, atau pulihkan dari file backup. Memulihkan menimpa data dengan isi file.</p><div class="row"><button class="ghost" data-act="backup">Unduh backup</button><label class="ghost" data-need="admin" style="display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border:1px solid var(--line);border-radius:10px;cursor:pointer;color:var(--ink);background:var(--panel)">Pulihkan dari file<input id="restore" type="file" accept=".json" style="display:none"></label></div></div>
+  <div class="card" data-need="admin"><h2>Kategori biaya</h2><p class="small muted" style="margin-top:-6px">Pisahkan dengan koma.</p><form class="form" id="catform"><label>Kategori<input id="c_l" value="${esc(S.cats.join(', '))}"></label><button type="submit">Simpan</button></form></div></div>`;
 }
 /* ---- Excel ---- */
 async function xlsx(name, sheets) {
@@ -1038,6 +1045,7 @@ async function backup() {
 }
 async function restore(file) {
   try {
+    if (!isAdmin()) throw new Error('hanya admin yang bisa memulihkan data');
     const j = JSON.parse(await file.text());
     if (!j || j.app !== 'keuangan-ronaya' || !j.docs) throw new Error('bukan file backup Keuangan Ronaya');
     const list = Object.entries(j.docs).filter(([p]) => p.startsWith(BASE + '/') && p.split('/').length === 4);
@@ -1054,8 +1062,8 @@ async function restore(file) {
 let logout = () => {};
 
 /* ---- aksi ---- */
-async function guard(fn) {
-  try { await fn(); } catch (e) { note(e && e.code === 'invalid_argument' ? 'Anda tidak punya izin mengubah data aplikasi ini.' : 'Gagal: ' + (e && e.message || e)); }
+async function guard(fn, need = 'edit') {
+  try { if (need === 'admin' ? !isAdmin() : !canEdit()) throw new Error('akun Anda tidak punya izin untuk tindakan ini'); await fn(); } catch (e) { note(e && e.code === 'invalid_argument' ? 'Anda tidak punya izin mengubah data aplikasi ini.' : 'Gagal: ' + (e && e.message || e)); }
   render();
 }
 const amount = v => { const n = Number(String(v).replace(/[^\d]/g, '')); return n > 0 ? n : 0; };
@@ -1077,9 +1085,9 @@ document.addEventListener('click', e => {
   if (a === 'mapsku') guard(async () => { const sku = b.dataset.sku, v = T(document.querySelector(`[data-skuin="${CSS.escape(sku)}"]`).value); if (!S.hpp[v]) throw new Error('Kode Variasi "' + v + '" tidak ada di master HPP'); S.skumap[sku] = v; await cfgSave('skumap', { map: S.skumap }); note('SKU ' + sku + ' dipasangkan ke ' + v + '.', true); });
   if (a === 'unmap') guard(async () => { delete S.skumap[b.dataset.sku]; await cfgSave('skumap', { map: S.skumap }); });
   if (a === 'setty') guard(async () => { const t = b.dataset.ty; S.tx[t] = document.querySelector(`[data-tyin="${CSS.escape(t)}"]`).value; await cfgSave('tx', { map: S.tx }); });
-  if (a === 'ack') guard(async () => { const k = b.dataset.key; S.acks[k] = { at: today(), note: T(document.querySelector(`[data-ackin="${CSS.escape(k)}"]`).value) }; await cfgSave('acks', { map: S.acks }); });
-  if (a === 'lock') guard(async () => { const m = b.dataset.m; if (holds(checks(S, m)).length) throw new Error('masih ada temuan berstatus Tahan'); const cs = ['all', 'tt', 'sp'], labaCh = {}, produkCh = {}; for (const c of cs) { labaCh[c] = laba(S, m, c); produkCh[c] = produk(S, m, c); } const snap = { m, at: new Date().toISOString(), labaCh, produkCh }; await put(BASE + '/lock/' + m, snap); S.locks[m] = snap; note(mName(m) + ' sudah tutup buku. Angkanya tidak akan berubah lagi.', true); });
-  if (a === 'unlock') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin? Klik lagi'; return; } guard(async () => { const m = b.dataset.m; await del(BASE + '/lock/' + m); delete S.locks[m]; note('Kunci ' + mName(m) + ' dibuka; angkanya dihitung ulang dari data.', true); }); }
+  if (a === 'ack') guard(async () => { const k = b.dataset.key; S.acks[k] = { by: ME, at: today(), note: T(document.querySelector(`[data-ackin="${CSS.escape(k)}"]`).value) }; await cfgSave('acks', { map: S.acks }); });
+  if (a === 'lock') guard(async () => { const m = b.dataset.m; if (holds(checks(S, m)).length) throw new Error('masih ada temuan berstatus Tahan'); const cs = ['all', 'tt', 'sp'], labaCh = {}, produkCh = {}; for (const c of cs) { labaCh[c] = laba(S, m, c); produkCh[c] = produk(S, m, c); } const snap = { m, by: ME, at: new Date().toISOString(), labaCh, produkCh }; await put(BASE + '/lock/' + m, snap); S.locks[m] = snap; note(mName(m) + ' sudah tutup buku. Angkanya tidak akan berubah lagi.', true); });
+  if (a === 'unlock') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin? Klik lagi'; return; } guard(async () => { const m = b.dataset.m; if (!isAdmin()) throw new Error('hanya admin yang bisa membuka kunci'); await del(BASE + '/lock/' + m); delete S.locks[m]; note('Kunci ' + mName(m) + ' dibuka; angkanya dihitung ulang dari data.', true); }); }
   if (a === 'delent') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin?'; return; } guard(async () => { const x = S.ent[b.dataset.id]; delete S.ent[b.dataset.id]; await saveDocs(new Set(['ent|' + M(x.d)])); }); }
   if (a === 'recstop') guard(async () => { S.rec[b.dataset.id].to = cur; await cfgSave('rec', { r: S.rec }); note('Biaya rutin berhenti setelah ' + mName(cur) + '.', true); });
   if (a === 'recchg') guard(async () => { const id = b.dataset.id, r = S.rec[id], v = amount(document.querySelector(`[data-recin="${CSS.escape(id)}"]`).value); if (!v) throw new Error('isi nominal baru'); if (r.from >= cur) r.amt = v; else { r.to = prevM(cur); S.rec[uid()] = { cat: r.cat, note: r.note, amt: v, from: cur, to: '' }; } await cfgSave('rec', { r: S.rec }); note('Nominal diubah mulai ' + mName(cur) + '.', true); });
@@ -1090,7 +1098,7 @@ document.addEventListener('change', e => {
   if (t.id === 'files') readFiles([...t.files]);
   if (t.id === 'restore' && t.files[0]) restore(t.files[0]);
   if (t.dataset.hppdate) staged[+t.dataset.hppdate].from = t.value;
-  if (t.dataset.act2 === 'tyset') guard(async () => { if (t.value) S.tx[t.dataset.ty] = t.value; else delete S.tx[t.dataset.ty]; await cfgSave('tx', { map: S.tx }); });
+  if (t.dataset.act2 === 'tyset') guard(async () => { if (!isAdmin()) throw new Error('hanya admin'); if (t.value) S.tx[t.dataset.ty] = t.value; else delete S.tx[t.dataset.ty]; await cfgSave('tx', { map: S.tx }); });
 });
 document.addEventListener('input', e => {
   const t = e.target;
@@ -1103,20 +1111,20 @@ document.addEventListener('submit', e => {
     const d = $('#e_d').value, k = kindSel, amt = amount($('#e_a').value);
     if (!d || !amt) throw new Error('isi tanggal dan nominal');
     if (locked(M(d))) throw new Error(mName(M(d)) + ' sudah tutup buku');
-    const ent = { d, k, amt, note: T($('#e_n').value) };
+    const ent = { d, k, amt, note: T($('#e_n').value), by: ME };
     if (k === 'modal') ent.tuj = $('#e_t').value; else if (k === 'biaya') ent.cat = $('#e_c').value; else if (k === 'topup') ent.mk = $('#e_p').value;
     S.ent[uid()] = ent; await saveDocs(new Set(['ent|' + M(d)])); note('Tersimpan: ' + KINDS[k] + ' ' + rp(amt) + '.', true);
   });
   if (f.id === 'recform') guard(async () => { const amt = amount($('#r_a').value), from = $('#r_f').value; if (!amt || !from) throw new Error('isi nominal dan bulan mulai'); S.rec[uid()] = { cat: $('#r_c').value, amt, from, to: '', note: T($('#r_n').value) }; await cfgSave('rec', { r: S.rec }); note('Biaya rutin ditambahkan.', true); });
-  if (f.id === 'setform') guard(async () => { S.set = { saldoTT: amount($('#s_tt').value), saldoRek: amount($('#s_rk').value), saldoSP: T($('#s_sp').value) ? amount($('#s_sp').value) : '' }; await cfgSave('set', S.set); note('Saldo awal disimpan.', true); });
-  if (f.id === 'catform') guard(async () => { const l = $('#c_l').value.split(',').map(T).filter(Boolean); if (!l.length) throw new Error('minimal satu kategori'); S.cats = l; await cfgSave('cats', { list: l }); note('Kategori disimpan.', true); });
+  if (f.id === 'setform') guard(async () => { if (!isAdmin()) throw new Error('hanya admin'); S.set = { saldoTT: amount($('#s_tt').value), saldoRek: amount($('#s_rk').value), saldoSP: T($('#s_sp').value) ? amount($('#s_sp').value) : '' }; await cfgSave('set', S.set); note('Saldo awal disimpan.', true); });
+  if (f.id === 'catform') guard(async () => { if (!isAdmin()) throw new Error('hanya admin'); const l = $('#c_l').value.split(',').map(T).filter(Boolean); if (!l.length) throw new Error('minimal satu kategori'); S.cats = l; await cfgSave('cats', { list: l }); note('Kategori disimpan.', true); });
 });
 document.addEventListener('dragover', e => { const d = e.target.closest && e.target.closest('#drop'); if (d) { e.preventDefault(); d.classList.add('over'); } });
 document.addEventListener('dragleave', e => { const d = e.target.closest && e.target.closest('#drop'); if (d) d.classList.remove('over'); });
 document.addEventListener('drop', e => { const d = e.target.closest && e.target.closest('#drop'); if (d) { e.preventDefault(); d.classList.remove('over'); readFiles([...e.dataTransfer.files]); } });
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 
-/* ---- Supabase (versi GitHub Pages) ---- */
+/* ---- Supabase (versi GitHub Pages, multi-user) ---- */
 function makeDb(c) {
   const chk = r => { if (r.error) { const e = new Error(r.error.message); e.code = r.error.code === '42501' ? 'invalid_argument' : r.error.code; throw e; } return r.data; };
   return {
@@ -1137,37 +1145,115 @@ function makeDb(c) {
     })
   };
 }
-let sbc = null;
+let sbc = null, users = null, ME_NAME = '';
 const fileDl = { save: async ({ filename, data }) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data])); a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return { status: 'saved' }; } };
+const appUrl = () => location.origin + location.pathname;
 function gate(html) { $('#nav').innerHTML = ''; document.querySelector('.top').style.display = 'none'; $('#view').innerHTML = html; }
-function showLogin(msg) {
-  gate(`<div class="card" style="max-width:420px;margin:8vh auto 0"><h1 style="margin:0 0 6px;font-size:26px">Masuk</h1><p class="muted" style="margin:0 0 18px">Keuangan Ronaya hanya untuk admin.</p>${msg ? `<div class="msg">${esc(msg)}</div>` : ''}
-  <form id="loginform" style="display:grid;gap:14px"><label>Email<input id="l_e" type="email" autocomplete="username" required></label><label>Kata sandi<input id="l_p" type="password" autocomplete="current-password" required></label><button type="submit">Masuk</button></form></div>`);
+function authErr(e) {
+  const m = String(e && (e.message || e) || ''), st = e && e.status;
+  if (/Invalid login credentials/i.test(m)) return 'Email atau kata sandi salah. Kalau belum punya akun, pilih Daftar akun.';
+  if (/not confirmed/i.test(m)) return 'Email belum dikonfirmasi. Buka email konfirmasi dari Supabase, atau minta admin mematikan "Confirm email".';
+  if (/Database error saving new user|belum didaftarkan/i.test(m)) return 'Email ini belum didaftarkan admin. Minta admin menambahkan email Anda di halaman Pengguna.';
+  if (/already registered|already been registered/i.test(m)) return 'Email ini sudah punya akun. Pilih Masuk, atau Lupa kata sandi.';
+  if (/Signups not allowed/i.test(m)) return 'Pendaftaran sedang dimatikan di Supabase. Admin perlu menyalakan "Allow new users to sign up".';
+  if (/Password should be|weak/i.test(m)) return 'Kata sandi terlalu lemah. Gunakan minimal 8 karakter.';
+  if (/rate limit/i.test(m)) return 'Terlalu banyak percobaan. Tunggu beberapa menit lalu coba lagi.';
+  if (/api key|apikey/i.test(m) || st === 401) return 'Kunci Supabase di config.js tidak valid.';
+  if (/fetch|network|Failed to/i.test(m)) return 'Tidak bisa terhubung ke Supabase. Periksa koneksi dan supabaseUrl di config.js.';
+  return 'Gagal (' + m + (st ? ', kode ' + st : '') + ').';
 }
-document.addEventListener('submit', async e => {
-  if (e.target.id !== 'loginform') return;
-  e.preventDefault();
-  let r;
-  try { r = await sbc.auth.signInWithPassword({ email: $('#l_e').value.trim(), password: $('#l_p').value }); }
-  catch (err) { r = { error: err }; }
-  if (r.error) {
-    const m = String(r.error.message || r.error), st = r.error.status;
-    const why = /Invalid login credentials/i.test(m) ? 'Email atau kata sandi salah. Pastikan user ini ada di Supabase → Authentication → Users.'
-      : /not confirmed/i.test(m) ? 'Email belum dikonfirmasi. Di Supabase → Authentication → Users, buka user ini lalu pilih Confirm user (atau buat ulang dengan Auto Confirm User).'
-      : /api key|apikey|No API key/i.test(m) || st === 401 ? 'Kunci Supabase di config.js tidak valid. Salin ulang publishable key (atau anon key), bukan secret key.'
-      : /fetch|network|Failed to/i.test(m) ? 'Tidak bisa terhubung ke Supabase. Periksa supabaseUrl di config.js (bentuk https://xxxx.supabase.co) dan pastikan project Supabase tidak sedang dijeda.'
-      : 'Login gagal.';
-    return showLogin(why + ' (Pesan Supabase: ' + m + (st ? ', kode ' + st : '') + ')');
-  }
-  start();
+let authTab = 'masuk';
+function showLogin(msg, ok) {
+  const tabs = { masuk: 'Masuk', daftar: 'Daftar akun', lupa: 'Lupa sandi' };
+  const body = authTab === 'masuk'
+    ? `<form id="f_masuk" style="display:grid;gap:14px"><label>Email<input id="l_e" type="email" autocomplete="username" required></label><label>Kata sandi<input id="l_p" type="password" autocomplete="current-password" required></label><button type="submit">Masuk</button></form>`
+    : authTab === 'daftar'
+    ? `<p class="small muted" style="margin:0 0 14px">Hanya untuk email yang sudah didaftarkan admin Ronaya. Buat kata sandi Anda sendiri di sini.</p><form id="f_daftar" style="display:grid;gap:14px"><label>Email<input id="d_e" type="email" autocomplete="username" required></label><label>Kata sandi baru<input id="d_p" type="password" autocomplete="new-password" minlength="8" required></label><label>Ulangi kata sandi<input id="d_p2" type="password" autocomplete="new-password" minlength="8" required></label><button type="submit">Daftar</button></form>`
+    : `<p class="small muted" style="margin:0 0 14px">Kami kirim tautan untuk membuat kata sandi baru ke email Anda.</p><form id="f_lupa" style="display:grid;gap:14px"><label>Email<input id="r_e" type="email" autocomplete="username" required></label><button type="submit">Kirim tautan</button></form>`;
+  gate(`<div class="card" style="max-width:440px;margin:7vh auto 0"><h1 style="margin:0 0 4px;font-size:26px">Keuangan Ronaya</h1><p class="muted" style="margin:0 0 16px">Masuk dengan akun yang didaftarkan admin.</p>
+  <button type="button" class="ghost" data-google style="width:100%;display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:16px"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.9 6.2C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>Masuk dengan Google</button>
+  <div class="small muted" style="text-align:center;margin:0 0 14px">atau dengan email</div>
+  <div class="seg" style="display:flex">${Object.entries(tabs).map(([k, t]) => `<button type="button" class="${k === authTab ? 'on' : ''}" data-auth="${k}" style="flex:1">${t}</button>`).join('')}</div>
+  ${msg ? `<div class="msg ${ok ? 'ok' : ''}">${esc(msg)}</div>` : ''}${body}</div>`);
+}
+function showNewPassword(msg) {
+  gate(`<div class="card" style="max-width:440px;margin:7vh auto 0"><h1 style="margin:0 0 6px;font-size:26px">Buat kata sandi baru</h1>${msg ? `<div class="msg">${esc(msg)}</div>` : ''}<form id="f_baru" style="display:grid;gap:14px"><label>Kata sandi baru<input id="n_p" type="password" autocomplete="new-password" minlength="8" required></label><label>Ulangi<input id="n_p2" type="password" autocomplete="new-password" minlength="8" required></label><button type="submit">Simpan kata sandi</button></form></div>`);
+}
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-auth]'); if (t) { authTab = t.dataset.auth; showLogin(); return; }
+  const g = e.target.closest('[data-google]'); if (!g) return;
+  g.disabled = true;
+  const r = await sbc.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: appUrl(), queryParams: { prompt: 'select_account' } } });
+  if (r.error) showLogin(/provider is not enabled|Unsupported provider/i.test(r.error.message) ? 'Login Google belum dinyalakan di Supabase (Authentication → Sign In / Providers → Google).' : authErr(r.error));
 });
-logout = async () => { await sbc.auth.signOut(); location.reload(); };
+document.addEventListener('submit', async e => {
+  const id = e.target.id; if (!['f_masuk', 'f_daftar', 'f_lupa', 'f_baru'].includes(id)) return;
+  e.preventDefault();
+  const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
+  try {
+    if (id === 'f_masuk') { const r = await sbc.auth.signInWithPassword({ email: $('#l_e').value.trim().toLowerCase(), password: $('#l_p').value }); if (r.error) throw r.error; return start(); }
+    if (id === 'f_daftar') {
+      if ($('#d_p').value !== $('#d_p2').value) return showLogin('Kedua kata sandi tidak sama.');
+      const r = await sbc.auth.signUp({ email: $('#d_e').value.trim().toLowerCase(), password: $('#d_p').value, options: { emailRedirectTo: appUrl() } });
+      if (r.error) throw r.error;
+      if (!r.data.session) { authTab = 'masuk'; return showLogin('Akun dibuat. Buka email Anda untuk konfirmasi, lalu masuk.', true); }
+      return start();
+    }
+    if (id === 'f_lupa') { const r = await sbc.auth.resetPasswordForEmail($('#r_e').value.trim().toLowerCase(), { redirectTo: appUrl() }); if (r.error) throw r.error; authTab = 'masuk'; return showLogin('Kalau email terdaftar, tautan sudah dikirim. Cek kotak masuk dan folder spam.', true); }
+    if (id === 'f_baru') { if ($('#n_p').value !== $('#n_p2').value) return showNewPassword('Kedua kata sandi tidak sama.'); const r = await sbc.auth.updateUser({ password: $('#n_p').value }); if (r.error) throw r.error; history.replaceState(null, '', appUrl()); return start(); }
+  } catch (err) { id === 'f_baru' ? showNewPassword(authErr(err)) : showLogin(authErr(err)); }
+});
+logout = async () => { await sbc.auth.signOut(); location.replace(appUrl()); };
+
+/* ---- Pengguna (khusus admin) ---- */
+ROUTES.push(['pengguna', 'Pengguna', 'admin']);
+IC.pengguna = '<path d="M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM20 8v6M23 11h-6"/>';
+VIEWS.pengguna = vUsers;
+async function loadUsers() { const r = await sbc.from('app_users').select('*').order('created_at'); if (r.error) throw r.error; users = r.data; }
+function vUsers() {
+  if (!isAdmin()) return head('Pengguna') + '<div class="card muted">Hanya admin yang bisa mengelola pengguna.</div>';
+  if (!users) { loadUsers().then(render, e => { note('Gagal memuat pengguna: ' + e.message); render(); }); return head('Pengguna') + '<p class="muted">Memuat…</p>'; }
+  const opt = v => Object.entries(ROLE_NAME).map(([k, t]) => `<option value="${k}"${k === v ? ' selected' : ''}>${t}</option>`).join('');
+  return head('Pengguna', 'Hanya email yang didaftarkan di sini yang bisa membuat akun dan membuka aplikasi.') +
+  `<div class="card"><h2>Tambah pengguna</h2><form class="form" id="f_user"><label>Email<input id="u_e" type="email" required></label><label>Nama<input id="u_n" placeholder="Opsional"></label><label>Peran<select id="u_r">${opt('staf')}</select></label><button type="submit">Tambahkan</button></form>
+   <p class="small muted" style="margin:14px 0 0">Setelah ditambahkan, kirim alamat aplikasi ini ke orangnya: <b>${esc(appUrl())}</b>. Mereka pilih <b>Daftar akun</b>, isi email yang sama, dan membuat kata sandi sendiri.</p></div>
+  <div class="card"><h2>Daftar pengguna <small>${users.length} orang</small></h2><div class="scroll"><table class="stack"><thead><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Status</th><th></th></tr></thead><tbody>
+  ${users.map(u => { const me = u.email === ME; return `<tr><td>${esc(u.email)}${me ? ' <span class="mk">Anda</span>' : ''}</td><td>${esc(u.nama || '')}</td><td>${me ? esc(ROLE_NAME[u.peran]) : `<select data-urole="${esc(u.email)}">${opt(u.peran)}</select>`}</td><td>${u.aktif ? '<span class="pill ok">Aktif</span>' : '<span class="pill lock">Nonaktif</span>'}</td><td class="n">${me ? '' : `<span class="row" style="justify-content:flex-end"><button class="ghost sm" data-uact="${u.aktif ? 'off' : 'on'}" data-email="${esc(u.email)}">${u.aktif ? 'Nonaktifkan' : 'Aktifkan'}</button><button class="ghost sm" data-uact="del" data-email="${esc(u.email)}">Hapus</button></span>`}</td></tr>`; }).join('')}
+  </tbody></table></div></div>
+  <div class="card"><h2>Hak akses tiap peran</h2><table><thead><tr><th>Peran</th><th>Bisa</th></tr></thead><tbody>
+   <tr><td>Admin</td><td>Semua: import, input, tutup buku, buka kunci, pengaturan, pulihkan backup, kelola pengguna</td></tr>
+   <tr><td>Staf</td><td>Import data, input transaksi, selesaikan temuan, tutup buku, unduh backup</td></tr>
+   <tr><td>Lihat saja</td><td>Melihat semua laporan dan mengunduh Excel</td></tr></tbody></table></div>`;
+}
+async function userCall(q, okMsg) { const r = await q; if (r.error) { note('Gagal: ' + r.error.message); } else { note(okMsg, true); await loadUsers(); } render(); }
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'f_user') return; e.preventDefault();
+  const email = $('#u_e').value.trim().toLowerCase();
+  if (users && users.some(u => u.email === email)) { note('Email ini sudah terdaftar.'); return render(); }
+  userCall(sbc.from('app_users').insert({ email, nama: T($('#u_n').value), peran: $('#u_r').value, aktif: true }), email + ' ditambahkan. Kirim alamat aplikasi ke orangnya.');
+});
+document.addEventListener('change', e => { const t = e.target; if (t.dataset.urole) userCall(sbc.from('app_users').update({ peran: t.value }).eq('email', t.dataset.urole), 'Peran ' + t.dataset.urole + ' diubah.'); });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-uact]'); if (!b) return;
+  const em = b.dataset.email, a = b.dataset.uact;
+  if (a === 'del') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin? Klik lagi'; return; } return userCall(sbc.from('app_users').delete().eq('email', em), em + ' dihapus dari daftar. Akun loginnya tidak bisa membuka data lagi.'); }
+  userCall(sbc.from('app_users').update({ aktif: a === 'on' }).eq('email', em), em + (a === 'on' ? ' diaktifkan.' : ' dinonaktifkan.'));
+});
+
 async function start() {
   document.querySelector('.top').style.display = '';
   $('#view').innerHTML = '<p class="muted">Memuat data keuangan…</p>';
+  const s = (await sbc.auth.getSession()).data.session;
+  ME = String(s && s.user && s.user.email || '').toLowerCase();
+  const me = await sbc.from('app_users').select('nama,peran,aktif').eq('email', ME).maybeSingle();
+  if (me.error || !me.data || !me.data.aktif) {
+    gate(`<div class="card" style="max-width:480px;margin:7vh auto 0"><h1 style="margin:0 0 8px;font-size:24px">Akun belum aktif</h1><p class="muted">Akun <b>${esc(ME)}</b> belum terdaftar atau sedang dinonaktifkan. Hubungi admin Ronaya.</p>${me.error ? `<p class="small muted">(${esc(me.error.message)})</p>` : ''}<button class="ghost" data-act="logout">Keluar</button></div>`);
+    return;
+  }
+  ROLE = me.data.peran; ME_NAME = me.data.nama || ME;
   db = makeDb(sbc); dl = fileDl;
-  document.querySelector('.side .foot').innerHTML = 'Keuangan Ronaya · TikTok Shop &amp; Shopee<br><button class="sm" data-act="logout" style="margin-top:10px;background:transparent;color:#F3E4C9;border-color:rgba(243,228,201,.4)">Keluar</button>';
-  try { await loadAll(); } catch (e) { $('#view').innerHTML = '<div class="msg">Gagal memuat data: ' + esc(e && e.message || e) + '. Pastikan email Anda terdaftar di tabel app_admins.</div>'; return; }
+  document.querySelector('.side .foot').innerHTML = `<div style="color:#F3E4C9;font-weight:600">${esc(ME_NAME)}</div><div>${esc(ROLE_NAME[ROLE] || ROLE)}</div><button class="sm" data-act="logout" style="margin-top:10px;background:transparent;color:#F3E4C9;border-color:rgba(243,228,201,.4)">Keluar</button>`;
+  try { await loadAll(); } catch (e) { $('#view').innerHTML = '<div class="msg">Gagal memuat data: ' + esc(e && e.message || e) + '</div>'; return; }
   cur = defaultMonth();
   render();
 }
@@ -1179,7 +1265,13 @@ async function start() {
   }
   let url = String(C.supabaseUrl).trim(); try { url = new URL(url).origin; } catch (e) {}
   sbc = window.supabase.createClient(url, String(C.supabaseAnonKey).trim());
+  const qs = new URLSearchParams(location.search + '&' + location.hash.replace(/^#/, ''));
+  const oauthErr = qs.get('error_description') || qs.get('error');
+  let recovering = /type=recovery/.test(location.hash);
+  sbc.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') { recovering = true; showNewPassword(); } });
   const { data } = await sbc.auth.getSession();
+  if (recovering) return showNewPassword();
+  if (oauthErr && !data.session) { history.replaceState(null, '', appUrl()); return showLogin(authErr({ message: oauthErr.replace(/\+/g, ' ') })); }
   if (!data.session) return showLogin();
   start();
 })();
