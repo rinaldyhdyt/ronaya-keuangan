@@ -1147,8 +1147,18 @@ function showLogin(msg) {
 document.addEventListener('submit', async e => {
   if (e.target.id !== 'loginform') return;
   e.preventDefault();
-  const r = await sbc.auth.signInWithPassword({ email: $('#l_e').value.trim(), password: $('#l_p').value });
-  if (r.error) return showLogin('Email atau kata sandi salah.');
+  let r;
+  try { r = await sbc.auth.signInWithPassword({ email: $('#l_e').value.trim(), password: $('#l_p').value }); }
+  catch (err) { r = { error: err }; }
+  if (r.error) {
+    const m = String(r.error.message || r.error), st = r.error.status;
+    const why = /Invalid login credentials/i.test(m) ? 'Email atau kata sandi salah. Pastikan user ini ada di Supabase → Authentication → Users.'
+      : /not confirmed/i.test(m) ? 'Email belum dikonfirmasi. Di Supabase → Authentication → Users, buka user ini lalu pilih Confirm user (atau buat ulang dengan Auto Confirm User).'
+      : /api key|apikey|No API key/i.test(m) || st === 401 ? 'Kunci Supabase di config.js tidak valid. Salin ulang publishable key (atau anon key), bukan secret key.'
+      : /fetch|network|Failed to/i.test(m) ? 'Tidak bisa terhubung ke Supabase. Periksa supabaseUrl di config.js (bentuk https://xxxx.supabase.co) dan pastikan project Supabase tidak sedang dijeda.'
+      : 'Login gagal.';
+    return showLogin(why + ' (Pesan Supabase: ' + m + (st ? ', kode ' + st : '') + ')');
+  }
   start();
 });
 logout = async () => { await sbc.auth.signOut(); location.reload(); };
