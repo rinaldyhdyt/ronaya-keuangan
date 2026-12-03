@@ -564,7 +564,7 @@ if (typeof module !== 'undefined') module.exports = { detect, laba, produk, cum,
 /* ===== END LOGIC ===== */
 
 const BASE = 'data/ronaya';
-const S = { fin: {}, ord: {}, wd: {}, ads: {}, sums: {}, hpp: {}, skumap: {}, tx: {}, ent: {}, rec: {}, acks: {}, set: {}, hold: null, locks: {}, cats: ['Gaji', 'Packing', 'Sewa', 'Konten/Produksi', 'Biaya Pemasaran', 'Lain-lain'] };
+const S = { imp: {}, fin: {}, ord: {}, wd: {}, ads: {}, sums: {}, hpp: {}, skumap: {}, tx: {}, ent: {}, rec: {}, acks: {}, set: {}, hold: null, locks: {}, cats: ['Gaji', 'Packing', 'Sewa', 'Konten/Produksi', 'Biaya Pemasaran', 'Lain-lain'] };
 let db = null, dl = null, cur = '', staged = [], masterTab = 'input', busy = false, flash = null;
 const $ = s => document.querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -611,6 +611,8 @@ async function loadAll() {
       }
     }
   }
+  const ib = await db.collection(BASE + '/imp').get();
+  for (const d of ib.docs) S.imp[d.id] = d.data();
   const lk = await db.collection(BASE + '/lock').get();
   for (const d of lk.docs) S.locks[d.id] = d.data();
   const cfg = await db.collection(BASE + '/cfg').get();
@@ -680,11 +682,12 @@ function render() {
   $('#status').innerHTML = !hasFin(cur) && !locked(cur) ? '<span class="pill lock">Belum ada data bulan ini</span>' : locked(cur) ? '<span class="pill lock">Sudah tutup buku</span>' : h ? `<a href="#temuan" style="text-decoration:none"><span class="pill hold">${h} perlu dicek</span></a>` : '<span class="pill ok">Semua data cocok</span>';
   document.body.className = 'r-' + ROLE;
   const v = VIEWS[route] || vDash;
-  $('#view').innerHTML = (flash ? `<div class="msg ${flash.ok ? 'ok' : ''}">${esc(flash.t)}</div>` : '') + v();
+  $('#view').innerHTML = (flash ? `<div class="msg ${flash.ok ? 'ok' : ''}" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"><span>${esc(flash.t)}</span>${flash.a ? `<button class="ghost sm" data-act="${esc(flash.a.act)}">${esc(flash.a.label)}</button>` : ''}</div>` : '') + v();
   flash = null;
   const on = document.querySelector('.nav a.on'); if (on && window.innerWidth <= 960) on.parentNode.scrollLeft = on.offsetLeft - 16;
 }
-const note = (t, ok) => { flash = { t, ok }; };
+const note = (t, ok, a) => { flash = { t, ok, a }; };
+let lastDel = null;
 function barRows(rows, max, cls = '') {
   max = max || Math.max(1, ...rows.map(r => Math.abs(r[1])));
   return rows.map(r => `<tr><td style="white-space:nowrap">${esc(r[0])}</td><td class="n ${cl(r[1])}">${rp(r[1])}</td><td style="width:38%"><div class="bar"><i class="${r[1] < 0 ? 'r' : r[2] || cls}" style="width:${Math.min(100, Math.abs(r[1]) / max * 100).toFixed(1)}%"></i></div></td></tr>`).join('');
@@ -749,7 +752,7 @@ function vImport() {
   <tr><td><span class="mk">Shopee</span>Pesanan</td><td>Pesanan Saya → Ekspor</td><td>Bulan sebelumnya s.d. bulan berjalan</td></tr>
   <tr><td><span class="mk">Shopee</span>Saldo Penjual</td><td>Keuangan → Saldo Penjual → Transaksi → Unduh</td><td>1 bulan</td></tr>
   <tr><td><span class="mk">Shopee</span>Iklan</td><td>Iklan Shopee → Semua laporan iklan → Unduh (CSV)</td><td>Tepat 1 bulan kalender</td></tr>
-  <tr><td>HPP</td><td>Spreadsheet HPP &amp; Harga Jual</td><td>Saat ada perubahan</td></tr></tbody></table></details></div>`;
+  <tr><td>HPP</td><td>Spreadsheet HPP &amp; Harga Jual</td><td>Saat ada perubahan</td></tr></tbody></table></details></div>` + importHistory();
 }
 const KIND = { fin: 'TikTok · Keuangan', ord: 'TikTok · Pesanan', hold: 'TikTok · Dana belum cair', ads: 'TikTok · Iklan', spfin: 'Shopee · Penghasilan', spord: 'Shopee · Pesanan', spbal: 'Shopee · Saldo Penjual', spads: 'Shopee · Iklan', hpp: 'Master HPP', unknown: 'Tidak dikenal' };
 function stagedCard(s, i) {
@@ -784,37 +787,56 @@ async function readFiles(files) {
   }
   render();
 }
+const clone = x => x == null ? null : JSON.parse(JSON.stringify(x));
 async function commit() {
   if (!canEdit()) { note('Akun Anda tidak punya izin import.'); return render(); }
   busy = true; render();
   const keys = new Set(), cfg = new Set(); let log = [];
+  const B = { id: 'b' + Date.now().toString(36), at: new Date().toISOString(), by: ME, files: [], add: { fin: [], wd: [], ord: [], ads: [] }, prev: { ord: {}, ads: {}, hpp: {}, sums: {} }, log: [] };
   for (const s of staged) {
     const r = s.r; if (r.error) continue;
+    B.files.push({ name: s.name, kind: r.kind });
     if (r.kind === 'fin' || r.kind === 'spfin') {
       let n = 0;
-      for (const x of r.rows) { if (S.fin[x.id] || locked(M(x.sd))) continue; S.fin[x.id] = x; keys.add('fin|' + x.sd); n++; }
-      for (const x of r.wd) { if (!x.d || S.wd[x.id] || locked(M(x.d))) continue; S.wd[x.id] = x; keys.add('wd|' + x.d); }
-      if (r.sum) { S.sums[(r.sum.ch === 'sp' ? 'sp_' : '') + r.sum.from + '_' + r.sum.to] = r.sum; cfg.add('sums'); }
+      for (const x of r.rows) { if (S.fin[x.id] || locked(M(x.sd))) continue; S.fin[x.id] = x; keys.add('fin|' + x.sd); B.add.fin.push(x.id); n++; }
+      for (const x of r.wd) { if (!x.d || S.wd[x.id] || locked(M(x.d))) continue; S.wd[x.id] = x; keys.add('wd|' + x.d); B.add.wd.push(x.id); }
+      if (r.sum) { const k = (r.sum.ch === 'sp' ? 'sp_' : '') + r.sum.from + '_' + r.sum.to; if (!(k in B.prev.sums)) B.prev.sums[k] = clone(S.sums[k]); S.sums[k] = r.sum; cfg.add('sums'); }
       log.push(n + ' penghasilan ' + (r.kind === 'spfin' ? 'Shopee' : 'TikTok') + ' baru');
     }
-    if (r.kind === 'ord' || r.kind === 'spord') { let n = 0; for (const x of r.rows) { if (!x.cd || locked(M(x.cd))) continue; const old = S.ord[x.id]; if (old && JSON.stringify(old) === JSON.stringify(x)) continue; S.ord[x.id] = x; keys.add('ord|' + x.cd); n++; } log.push(n + ' pesanan ' + (r.kind === 'spord' ? 'Shopee' : 'TikTok') + ' baru/diperbarui'); }
-    if (r.kind === 'spbal') { let n = 0; for (const x of r.rows) { if (S.wd[x.id] || locked(M(x.d))) continue; S.wd[x.id] = x; keys.add('wd|' + x.d); n++; } log.push(n + ' transaksi saldo Shopee'); }
-    if (r.kind === 'spads') { for (const x of r.rows) { if (locked(M(x.d))) continue; S.ads[x.key] = x; keys.add('ads|' + M(x.d)); } log.push('iklan Shopee ' + mName(M(r.rows[0].d))); }
-    if (r.kind === 'ads') { for (const x of r.rows) { if (locked(M(x.d))) continue; S.ads[x.d] = x; keys.add('ads|' + M(x.d)); } log.push('iklan TikTok ' + r.rows.length + ' hari'); }
-    if (r.kind === 'hold') { S.hold = { at: r.at, rows: r.rows }; cfg.add('hold'); log.push('dana belum cair diperbarui'); }
+    if (r.kind === 'ord' || r.kind === 'spord') {
+      let n = 0;
+      for (const x of r.rows) {
+        if (!x.cd || locked(M(x.cd))) continue;
+        const old = S.ord[x.id]; if (old && JSON.stringify(old) === JSON.stringify(x)) continue;
+        if (old) { if (!(x.id in B.prev.ord) && !B.add.ord.includes(x.id)) B.prev.ord[x.id] = clone(old); if (old.cd !== x.cd) keys.add('ord|' + old.cd); } else if (!(x.id in B.prev.ord)) B.add.ord.push(x.id);
+        S.ord[x.id] = x; keys.add('ord|' + x.cd); n++;
+      }
+      log.push(n + ' pesanan ' + (r.kind === 'spord' ? 'Shopee' : 'TikTok') + ' baru/diperbarui');
+    }
+    if (r.kind === 'spbal') { let n = 0; for (const x of r.rows) { if (S.wd[x.id] || locked(M(x.d))) continue; S.wd[x.id] = x; keys.add('wd|' + x.d); B.add.wd.push(x.id); n++; } log.push(n + ' transaksi saldo Shopee'); }
+    const putAd = (k, x) => { if (locked(M(x.d))) return; if (S.ads[k]) { if (!(k in B.prev.ads) && !B.add.ads.includes(k)) B.prev.ads[k] = clone(S.ads[k]); } else if (!(k in B.prev.ads)) B.add.ads.push(k); S.ads[k] = x; keys.add('ads|' + M(x.d)); };
+    if (r.kind === 'spads') { for (const x of r.rows) putAd(x.key, x); log.push('iklan Shopee ' + mName(M(r.rows[0].d))); }
+    if (r.kind === 'ads') { for (const x of r.rows) putAd(x.d, x); log.push('iklan TikTok ' + r.rows.length + ' hari'); }
+    if (r.kind === 'hold') { if (!('hold' in B.prev)) B.prev.hold = clone(S.hold); S.hold = { at: r.at, rows: r.rows }; cfg.add('hold'); log.push('dana belum cair diperbarui'); }
     if (r.kind === 'hpp') {
       const first = !Object.keys(S.hpp).length, from = s.from || today();
+      let n = 0;
       for (const x of r.rows) {
-        const h = S.hpp[x.code];
-        if (!h) S.hpp[x.code] = { name: x.name, w: x.w, s: x.s, h: [{ f: '2000-01-01', v: x.v }] };
+        const h = S.hpp[x.code], before = JSON.stringify(h || null);
+        let nh;
+        if (!h) nh = { name: x.name, w: x.w, s: x.s, h: [{ f: '2000-01-01', v: x.v }] };
         else {
-          h.name = x.name; h.w = x.w; h.s = x.s;
-          if (hppAt(S, x.code, '9999') !== x.v) { h.h = h.h.filter(y => y.f !== (first ? '2000-01-01' : from)).concat([{ f: first ? '2000-01-01' : from, v: x.v }]).sort((a, b) => a.f < b.f ? -1 : 1); }
+          nh = clone(h); nh.name = x.name; nh.w = x.w; nh.s = x.s;
+          if (hppAt(S, x.code, '9999') !== x.v) { const f = first ? '2000-01-01' : from; nh.h = nh.h.filter(y => y.f !== f).concat([{ f, v: x.v }]).sort((a, b) => a.f < b.f ? -1 : 1); }
         }
+        if (JSON.stringify(nh) === before) continue;
+        if (!(x.code in B.prev.hpp)) B.prev.hpp[x.code] = clone(h);
+        S.hpp[x.code] = nh; n++;
       }
-      cfg.add('hpp'); log.push('master HPP ' + r.rows.length + ' variasi');
+      cfg.add('hpp'); log.push('master HPP: ' + n + ' variasi baru/berubah');
     }
   }
+  B.log = log;
   try {
     await saveDocs(keys);
     for (const c of cfg) {
@@ -822,12 +844,61 @@ async function commit() {
       if (c === 'hold') await cfgSave('hold', S.hold);
       if (c === 'hpp') await cfgSave('hpp', { c: S.hpp });
     }
-    staged = []; note('Tersimpan: ' + log.join(' · ') + '.', true);
+    await put(BASE + '/imp/' + B.id, B); S.imp[B.id] = B;
+    staged = []; note('Tersimpan: ' + log.join(' · ') + '. Kalau ada yang salah, import ini bisa dibatalkan di Riwayat import.', true);
     if (!Object.values(S.fin).some(r => M(r.sd) === cur)) cur = defaultMonth();
   } catch (e) { note('Gagal menyimpan: ' + (e && e.message || e) + '. Data belum lengkap tersimpan; ulangi Simpan.'); }
   busy = false; render();
 }
-
+function batchCounts(B) {
+  const p = [];
+  if (B.add.fin.length) p.push(B.add.fin.length + ' transaksi');
+  if (B.add.wd.length) p.push(B.add.wd.length + ' riwayat saldo');
+  const ou = Object.keys(B.prev.ord).length; if (B.add.ord.length || ou) p.push((B.add.ord.length + ou) + ' pesanan');
+  const au = Object.keys(B.prev.ads).length; if (B.add.ads.length || au) p.push((B.add.ads.length + au) + ' data iklan');
+  if ('hold' in B.prev) p.push('dana belum cair');
+  const hu = Object.keys(B.prev.hpp).length; if (hu) p.push(hu + ' HPP');
+  return p.join(' · ') || 'tidak ada data baru';
+}
+function undoBlock(B) {
+  const ms = new Set();
+  B.add.fin.forEach(id => S.fin[id] && ms.add(M(S.fin[id].sd)));
+  B.add.wd.forEach(id => S.wd[id] && ms.add(M(S.wd[id].d)));
+  B.add.ord.forEach(id => S.ord[id] && ms.add(M(S.ord[id].cd)));
+  Object.keys(B.prev.ord).forEach(id => { if (S.ord[id]) ms.add(M(S.ord[id].cd)); ms.add(M(B.prev.ord[id].cd)); });
+  B.add.ads.concat(Object.keys(B.prev.ads)).forEach(k => S.ads[k] && ms.add(M(S.ads[k].d)));
+  const lk = [...ms].filter(locked);
+  return lk.length ? 'menyentuh bulan yang sudah tutup buku (' + lk.map(mName).join(', ') + '). Buka kunci bulan itu dulu.' : '';
+}
+async function undoImport(id) {
+  const B = S.imp[id];
+  if (!B || B.undone) return;
+  const latest = Object.values(S.imp).filter(x => !x.undone).sort((a, b) => a.at < b.at ? 1 : -1)[0];
+  if (!latest || latest.id !== id) throw new Error('batalkan import yang lebih baru lebih dulu');
+  const why = undoBlock(B); if (why) throw new Error('import ini ' + why);
+  const keys = new Set(), cfg = new Set();
+  for (const id2 of B.add.fin) { const x = S.fin[id2]; if (x) { keys.add('fin|' + x.sd); delete S.fin[id2]; } }
+  for (const id2 of B.add.wd) { const x = S.wd[id2]; if (x) { keys.add('wd|' + x.d); delete S.wd[id2]; } }
+  for (const id2 of B.add.ord) { const x = S.ord[id2]; if (x) { keys.add('ord|' + x.cd); delete S.ord[id2]; } }
+  for (const [id2, old] of Object.entries(B.prev.ord)) { const x = S.ord[id2]; if (x) keys.add('ord|' + x.cd); S.ord[id2] = old; keys.add('ord|' + old.cd); }
+  for (const k of B.add.ads) { const x = S.ads[k]; if (x) { keys.add('ads|' + M(x.d)); delete S.ads[k]; } }
+  for (const [k, old] of Object.entries(B.prev.ads)) { S.ads[k] = old; keys.add('ads|' + M(old.d)); }
+  if ('hold' in B.prev) { S.hold = B.prev.hold; cfg.add('hold'); }
+  for (const [c, old] of Object.entries(B.prev.hpp)) { if (old) S.hpp[c] = old; else delete S.hpp[c]; cfg.add('hpp'); }
+  for (const [k, old] of Object.entries(B.prev.sums)) { if (old) S.sums[k] = old; else delete S.sums[k]; cfg.add('sums'); }
+  await saveDocs(keys);
+  if (cfg.has('hold')) await (S.hold ? cfgSave('hold', S.hold) : del(BASE + '/cfg/hold'));
+  if (cfg.has('hpp')) await cfgSave('hpp', { c: S.hpp });
+  if (cfg.has('sums')) await cfgSave('sums', { r: S.sums });
+  B.undone = true; B.undoneAt = new Date().toISOString(); B.undoneBy = ME;
+  await put(BASE + '/imp/' + B.id, B);
+  note('Import ' + new Date(B.at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) + ' dibatalkan. Data kembali seperti sebelum import itu.', true);
+}
+function importHistory() {
+  const list = Object.values(S.imp).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 20);
+  const latest = list.find(x => !x.undone);
+  return `<div class="card"><h2>Riwayat import</h2>${list.length ? `<p class="small muted" style="margin-top:-6px">Salah import? Batalkan import terakhir, lalu import ulang file yang benar. Import dibatalkan berurutan dari yang terbaru.</p><div class="scroll"><table class="stack"><thead><tr><th>Waktu</th><th>Oleh</th><th>File</th><th>Isi</th><th></th></tr></thead><tbody>${list.map(B => `<tr><td style="white-space:nowrap">${esc(new Date(B.at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }))}</td><td class="small muted">${esc(B.by || '')}</td><td class="small">${B.files.map(f => esc(f.name)).join('<br>')}</td><td class="small">${esc(batchCounts(B))}</td><td class="n">${B.undone ? '<span class="pill lock">Dibatalkan</span>' : B === latest ? `<button class="ghost sm" data-need="edit" data-act="undoimp" data-id="${esc(B.id)}">Batalkan</button>` : '<span class="pill ok">Tersimpan</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada import yang tercatat. Import yang dilakukan sebelum fitur ini ada tidak bisa dibatalkan dari sini.</p>'}</div>`;
+}
 
 
 /* ---- Temuan ---- */
@@ -839,7 +910,7 @@ function vTemuan() {
     if (!hasFin(m)) return '';
     const ck = chk(m), h = holds(ck);
     return `<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">${esc(mName(m))}</h2><span class="row">${h.length ? `<span class="pill hold">${h.length} perlu diselesaikan</span>` : '<span class="pill ok">Siap ditutup</span>'}<button class="sm" data-act="lock" data-m="${m}" data-need="edit" ${h.length ? 'disabled' : ''}>Tutup buku</button></span></div>
-    ${ck.length ? ck.map(c => `<div class="find"><span class="pill ${c.ack ? 'ok' : c.lvl === 'tahan' ? 'hold' : 'info'}">${c.ack ? 'Sudah dicek' : c.lvl === 'tahan' ? 'Tahan' : 'Info'}</span><div><div class="t">${esc(c.title)}</div><div class="d">${esc(fmtNums(c.detail))}</div>${c.ack && S.acks[c.key].note ? `<div class="d">Catatan: ${esc(S.acks[c.key].note)}</div>` : ''}</div>${fixUi(c)}</div>`).join('') : '<p class="muted" style="margin:8px 0 0">Tidak ada temuan.</p>'}</div>`;
+    ${ck.length ? ck.map(c => `<div class="find"><span class="pill ${c.ack ? 'ok' : c.lvl === 'tahan' ? 'hold' : 'info'}">${c.ack ? 'Sudah dicek' : c.lvl === 'tahan' ? 'Tahan' : 'Info'}</span><div><div class="t">${esc(c.title)}</div><div class="d">${esc(fmtNums(c.detail))}</div>${c.ack && S.acks[c.key].note ? `<div class="d">Catatan: ${esc(S.acks[c.key].note)}</div>` : ''}</div>${fixUi(c)}${c.ack ? `<div class="a" data-need="edit"><button class="ghost sm" data-act="unack" data-key="${esc(c.key)}">Batalkan tanda</button></div>` : ''}</div>`).join('') : '<p class="muted" style="margin:8px 0 0">Tidak ada temuan.</p>'}</div>`;
   }).join('');
   return head('Temuan', 'Data yang meragukan ditahan di sini, bukan dihitung diam-diam. Bulan bisa ditutup setelah semua yang berstatus Tahan diselesaikan.') + dlist + (blocks || '<div class="card muted">Belum ada data.</div>');
 }
@@ -982,7 +1053,7 @@ function mRutin() {
   const list = Object.entries(S.rec).sort((a, b) => a[1].from < b[1].from ? 1 : -1);
   return `<div class="card" data-need="edit"><h2>Tambah biaya rutin</h2><p class="small muted" style="margin-top:-6px">Masuk otomatis setiap bulan sejak bulan mulai. Untuk mengubah nominal, pakai "Ubah mulai" supaya bulan sebelumnya tidak berubah.</p>
   <form class="form" id="recform"><label>Kategori<select id="r_c">${S.cats.map(c => `<option>${esc(c)}</option>`).join('')}</select></label><label>Nominal per bulan<input id="r_a" class="money" inputmode="numeric" placeholder="Rp 0" required></label><label>Mulai bulan<input type="month" id="r_f" value="${cur}" required></label><label>Catatan<input id="r_n" placeholder="Opsional"></label><button type="submit">Tambah</button></form></div>
-  <div class="card"><h2>Daftar biaya rutin</h2>${list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Kategori</th><th>Catatan</th><th>Berlaku</th><th class="n">Per bulan</th><th></th></tr></thead><tbody>${list.map(([id, r]) => `<tr><td>${esc(r.cat)}</td><td>${esc(r.note)}</td><td>${esc(mName(r.from))} – ${r.to ? esc(mName(r.to)) : 'sekarang'}</td><td class="n">${rp(r.amt)}</td><td>${r.to ? '' : `<span class="row" data-need="edit"><input class="money" inputmode="numeric" placeholder="Nominal baru" data-recin="${esc(id)}" style="width:140px"><button class="ghost sm" data-act="recchg" data-id="${esc(id)}">Ubah mulai ${esc(mName(cur))}</button><button class="ghost sm" data-act="recstop" data-id="${esc(id)}">Hentikan</button></span>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada biaya rutin.</p>'}</div>`;
+  <div class="card"><h2>Daftar biaya rutin</h2>${list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Kategori</th><th>Catatan</th><th>Berlaku</th><th class="n">Per bulan</th><th></th></tr></thead><tbody>${list.map(([id, r]) => `<tr><td>${esc(r.cat)}</td><td>${esc(r.note)}</td><td>${esc(mName(r.from))} – ${r.to ? esc(mName(r.to)) : 'sekarang'}</td><td class="n">${rp(r.amt)}</td><td>${r.to ? `<button class="ghost sm" data-need="edit" data-act="delrec" data-id="${esc(id)}">Hapus</button>` : `<span class="row" data-need="edit"><input class="money" inputmode="numeric" placeholder="Nominal baru" data-recin="${esc(id)}" style="width:140px"><button class="ghost sm" data-act="recchg" data-id="${esc(id)}">Ubah mulai ${esc(mName(cur))}</button><button class="ghost sm" data-act="recstop" data-id="${esc(id)}">Hentikan</button><button class="ghost sm" data-act="delrec" data-id="${esc(id)}">Hapus</button></span>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada biaya rutin.</p>'}</div>`;
 }
 function mHpp() {
   const codes = Object.keys(S.hpp).sort();
@@ -1032,7 +1103,7 @@ function xProduk() {
 
 
 /* ---- backup ---- */
-const BK_COLS = ['fin', 'wd', 'ord', 'ads', 'ent', 'lock', 'cfg'];
+const BK_COLS = ['fin', 'wd', 'ord', 'ads', 'ent', 'lock', 'cfg', 'imp'];
 async function backup() {
   try {
     const docs = {};
@@ -1052,7 +1123,7 @@ async function restore(file) {
     busy = true; note('Memulihkan ' + list.length + ' dokumen…', true); render();
     let i = 0; const w = async () => { while (i < list.length) { const [p, b] = list[i++]; await put(p, b); } };
     await Promise.all([w(), w(), w(), w()]);
-    for (const k of ['fin', 'ord', 'wd', 'ads', 'ent', 'sums', 'hpp', 'skumap', 'tx', 'acks', 'rec', 'locks']) S[k] = {};
+    for (const k of ['imp', 'fin', 'ord', 'wd', 'ads', 'ent', 'sums', 'hpp', 'skumap', 'tx', 'acks', 'rec', 'locks']) S[k] = {};
     S.set = {}; S.hold = null;
     await loadAll(); cur = defaultMonth();
     note('Data dipulihkan: ' + list.length + ' dokumen.', true);
@@ -1075,6 +1146,10 @@ document.addEventListener('click', e => {
   const a = b.dataset.act;
   if (a === 'mprev' || a === 'mnext') { const ms = months(), i = ms.indexOf(cur), j = a === 'mprev' ? i + 1 : i - 1; if (ms[j]) { cur = ms[j]; render(); } }
   if (a === 'chsel') { chSel = b.dataset.c; render(); }
+  if (a === 'restoredel' && lastDel) guard(async () => { const d = lastDel; lastDel = null; if (d.kind === 'ent') { if (locked(M(d.x.d))) throw new Error(mName(M(d.x.d)) + ' sudah tutup buku'); S.ent[d.id] = d.x; await saveDocs(new Set(['ent|' + M(d.x.d)])); } if (d.kind === 'rec') { S.rec[d.id] = d.x; await cfgSave('rec', { r: S.rec }); } note('Data dikembalikan.', true); });
+  if (a === 'undoimp') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin? Klik lagi'; return; } busy = true; b.disabled = true; b.textContent = 'Membatalkan…'; guard(async () => { try { await undoImport(b.dataset.id); } finally { busy = false; } }); }
+  if (a === 'delrec') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin? Semua bulan ikut berubah'; return; } guard(async () => { const id = b.dataset.id, x = S.rec[id]; delete S.rec[id]; await cfgSave('rec', { r: S.rec }); lastDel = { kind: 'rec', id, x }; note('Biaya rutin ' + x.cat + ' ' + rp(x.amt) + ' dihapus.', true, { act: 'restoredel', label: 'Kembalikan' }); }); }
+  if (a === 'unack') guard(async () => { delete S.acks[b.dataset.key]; await cfgSave('acks', { map: S.acks }); });
   if (a === 'backup') backup();
   if (a === 'logout') logout();
   if (a === 'clear') { staged = []; render(); }
@@ -1088,7 +1163,7 @@ document.addEventListener('click', e => {
   if (a === 'ack') guard(async () => { const k = b.dataset.key; S.acks[k] = { by: ME, at: today(), note: T(document.querySelector(`[data-ackin="${CSS.escape(k)}"]`).value) }; await cfgSave('acks', { map: S.acks }); });
   if (a === 'lock') guard(async () => { const m = b.dataset.m; if (holds(checks(S, m)).length) throw new Error('masih ada temuan berstatus Tahan'); const cs = ['all', 'tt', 'sp'], labaCh = {}, produkCh = {}; for (const c of cs) { labaCh[c] = laba(S, m, c); produkCh[c] = produk(S, m, c); } const snap = { m, by: ME, at: new Date().toISOString(), labaCh, produkCh }; await put(BASE + '/lock/' + m, snap); S.locks[m] = snap; note(mName(m) + ' sudah tutup buku. Angkanya tidak akan berubah lagi.', true); });
   if (a === 'unlock') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin? Klik lagi'; return; } guard(async () => { const m = b.dataset.m; if (!isAdmin()) throw new Error('hanya admin yang bisa membuka kunci'); await del(BASE + '/lock/' + m); delete S.locks[m]; note('Kunci ' + mName(m) + ' dibuka; angkanya dihitung ulang dari data.', true); }); }
-  if (a === 'delent') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin?'; return; } guard(async () => { const x = S.ent[b.dataset.id]; delete S.ent[b.dataset.id]; await saveDocs(new Set(['ent|' + M(x.d)])); }); }
+  if (a === 'delent') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin?'; return; } guard(async () => { const id = b.dataset.id, x = S.ent[id]; delete S.ent[id]; await saveDocs(new Set(['ent|' + M(x.d)])); lastDel = { kind: 'ent', id, x }; note('Dihapus: ' + KINDS[x.k] + ' ' + rp(x.amt) + (x.note ? ' (' + x.note + ')' : '') + '.', true, { act: 'restoredel', label: 'Kembalikan' }); }); }
   if (a === 'recstop') guard(async () => { S.rec[b.dataset.id].to = cur; await cfgSave('rec', { r: S.rec }); note('Biaya rutin berhenti setelah ' + mName(cur) + '.', true); });
   if (a === 'recchg') guard(async () => { const id = b.dataset.id, r = S.rec[id], v = amount(document.querySelector(`[data-recin="${CSS.escape(id)}"]`).value); if (!v) throw new Error('isi nominal baru'); if (r.from >= cur) r.amt = v; else { r.to = prevM(cur); S.rec[uid()] = { cat: r.cat, note: r.note, amt: v, from: cur, to: '' }; } await cfgSave('rec', { r: S.rec }); note('Nominal diubah mulai ' + mName(cur) + '.', true); });
 });
