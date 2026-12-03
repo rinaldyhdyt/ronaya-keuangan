@@ -674,7 +674,7 @@ function dayBody(col, key) {
 }
 async function saveDocs(keys) { // keys: Set of 'col|key'
   const list = [...keys]; let i = 0;
-  const worker = async () => { while (i < list.length) { const [col, key] = list[i++].split('|'); await put(BASE + '/' + col + '/' + key, dayBody(col, key)); } };
+  const worker = async () => { while (i < list.length) { const [col, key] = list[i++].split('|'), b = dayBody(col, key); if (Object.keys(b.r).length) await put(BASE + '/' + col + '/' + key, b); else await del(BASE + '/' + col + '/' + key); } };
   await Promise.all([worker(), worker(), worker(), worker()]);
 }
 const cfgSave = (name, body) => put(BASE + '/cfg/' + name, body);
@@ -987,7 +987,7 @@ async function undoImport(id) {
 function importHistory() {
   const list = Object.values(S.imp).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 20);
   const latest = list.find(x => !x.undone);
-  return `<div class="card"><h2>Riwayat import</h2>${list.length ? `<p class="small muted" style="margin-top:-6px">Salah import? Batalkan import terakhir, lalu import ulang file yang benar. Import dibatalkan berurutan dari yang terbaru.</p><div class="scroll"><table class="stack"><thead><tr><th>Waktu</th><th>Oleh</th><th>File</th><th>Isi</th><th></th></tr></thead><tbody>${list.map(B => `<tr><td style="white-space:nowrap">${esc(new Date(B.at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }))}</td><td class="small muted">${esc(B.by || '')}</td><td class="small">${B.files.map(f => esc(f.name)).join('<br>')}</td><td class="small">${esc(batchCounts(B))}</td><td class="n">${B.undone ? '<span class="pill lock">Dibatalkan</span>' : B === latest ? `<button class="ghost sm" data-need="edit" data-act="undoimp" data-id="${esc(B.id)}">Batalkan</button>` : '<span class="pill ok">Tersimpan</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada import yang tercatat. Import yang dilakukan sebelum fitur ini ada tidak bisa dibatalkan dari sini.</p>'}</div>`;
+  return `<div class="card"><h2>Riwayat import</h2>${list.length ? `<p class="small muted" style="margin-top:-6px">Salah import? Batalkan import terakhir, lalu import ulang file yang benar. Import dibatalkan berurutan dari yang terbaru.</p><div class="scroll"><table class="stack"><thead><tr><th>Waktu</th><th>Oleh</th><th>File</th><th>Isi</th><th></th></tr></thead><tbody>${list.map(B => `<tr><td style="white-space:nowrap">${esc(new Date(B.at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }))}</td><td class="small muted">${esc(B.by || '')}</td><td class="small">${B.files.map(f => esc(f.name)).join('<br>')}</td><td class="small">${esc(batchCounts(B))}</td><td class="n">${B.undone ? '<span class="pill lock">Dibatalkan</span>' : B === latest ? `<button class="ghost sm" data-need="edit" data-act="undoimp" data-id="${esc(B.id)}">Batalkan</button>` : '<span class="pill ok">Tersimpan</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada import yang tercatat.</p>'}${legacy().total ? `<p class="small" style="margin:12px 0 0">Ada ${legacy().total} data dari import lama yang tidak tercatat di riwayat. Admin bisa menghapusnya di <a href="#master" data-act="mtab" data-t="set">Input &amp; master → Pengaturan</a>, lalu import ulang.</p>` : ''}</div>`;
 }
 
 
@@ -1277,7 +1277,7 @@ function mSet() {
   const f = v => fmt.format(N(v) || 0);
   return `<div class="grid"><div class="card" data-need="admin"><h2>Saldo awal</h2><p class="small muted" style="margin-top:-6px">Saldo sebelum data pertama yang diimport. Saldo awal Shopee terisi otomatis dari laporan Saldo Penjual; isi hanya kalau perlu dikoreksi.</p><form class="form" id="setform"><label>Saldo awal TikTok<input id="s_tt" class="money" inputmode="numeric" value="${f(S.set.saldoTT)}"></label><label>Saldo awal rekening<input id="s_rk" class="money" inputmode="numeric" value="${f(S.set.saldoRek)}"></label><label>Saldo awal kas tunai<input id="s_ks" class="money" inputmode="numeric" value="${f(S.set.saldoKas)}"></label><label>Saldo awal Shopee<input id="s_sp" class="money" inputmode="numeric" placeholder="Otomatis dari laporan" value="${S.set.saldoSP == null || S.set.saldoSP === '' ? '' : f(S.set.saldoSP)}"></label><button type="submit">Simpan</button></form></div>
   <div class="card" data-need="edit"><h2>Backup data</h2><p class="small muted" style="margin-top:-6px">Unduh seluruh data aplikasi sebagai satu file JSON, atau pulihkan dari file backup. Memulihkan menimpa data dengan isi file.</p><div class="row"><button class="ghost" data-act="backup">Unduh backup</button><label class="ghost" data-need="admin" style="display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border:1px solid var(--line);border-radius:10px;cursor:pointer;color:var(--ink);background:var(--panel)">Pulihkan dari file<input id="restore" type="file" accept=".json" style="display:none"></label></div></div>
-  <div class="card" data-need="admin"><h2>Kategori biaya</h2><p class="small muted" style="margin-top:-6px">Pisahkan dengan koma.</p><form class="form" id="catform"><label>Kategori<input id="c_l" value="${esc(S.cats.join(', '))}"></label><button type="submit">Simpan</button></form></div></div>`;
+  ${legacyCard()}<div class="card" data-need="admin"><h2>Kategori biaya</h2><p class="small muted" style="margin-top:-6px">Pisahkan dengan koma.</p><form class="form" id="catform"><label>Kategori<input id="c_l" value="${esc(S.cats.join(', '))}"></label><button type="submit">Simpan</button></form></div></div>`;
 }
 /* ---- Excel ---- */
 async function xlsx(name, sheets) {
@@ -1305,16 +1305,59 @@ function xProduk() {
 }
 
 
+/* ---- hapus data import lama (tanpa riwayat) ---- */
+function legacy() {
+  const act = Object.values(S.imp).filter(b => !b.undone), tr = { fin: new Set(), wd: new Set(), ord: new Set(), ads: new Set(), sums: new Set(), hpp: new Set() };
+  let hold = false;
+  for (const b of act) { b.add.fin.forEach(x => tr.fin.add(x)); b.add.wd.forEach(x => tr.wd.add(x)); b.add.ord.forEach(x => tr.ord.add(x)); b.add.ads.forEach(x => tr.ads.add(x)); Object.keys(b.prev.ord).forEach(x => tr.ord.add(x)); Object.keys(b.prev.ads).forEach(x => tr.ads.add(x)); Object.keys(b.prev.sums).forEach(x => tr.sums.add(x)); Object.keys(b.prev.hpp).forEach(x => tr.hpp.add(x)); if ('hold' in b.prev) hold = true; }
+  const L = { fin: Object.keys(S.fin).filter(x => !tr.fin.has(x)), wd: Object.keys(S.wd).filter(x => !tr.wd.has(x)), ord: Object.keys(S.ord).filter(x => !tr.ord.has(x)), ads: Object.keys(S.ads).filter(x => !tr.ads.has(x)), sums: Object.keys(S.sums).filter(x => !tr.sums.has(x)), hold: !!S.hold && !hold, hpp: Object.keys(S.hpp).filter(x => !tr.hpp.has(x)) };
+  const ms = new Set(); L.fin.forEach(x => ms.add(M(S.fin[x].sd))); L.wd.forEach(x => ms.add(M(S.wd[x].d))); L.ord.forEach(x => ms.add(M(S.ord[x].cd))); L.ads.forEach(x => ms.add(M(S.ads[x].d)));
+  L.locked = [...ms].filter(locked); L.months = [...ms].filter(Boolean).sort();
+  L.total = L.fin.length + L.wd.length + L.ord.length + L.ads.length + L.sums.length + (L.hold ? 1 : 0);
+  return L;
+}
+function legacyCard() {
+  const L = legacy();
+  if (!L.total && !L.hpp.length) return '';
+  return `<div class="card" data-need="admin"><h2>Hapus data import lama</h2><p class="small muted" style="margin-top:-6px">Data yang di-import sebelum ada Riwayat import tidak bisa dibatalkan per import. Hapus di sini, lalu import ulang file yang benar supaya setiap import tercatat dan bisa dibatalkan. Input manual (modal, biaya, penjualan offline), pengguna, pemetaan SKU, dan pengaturan tidak ikut terhapus.</p>
+   <table><tbody>
+    <tr><td>Transaksi keuangan TikTok &amp; Shopee</td><td class="n">${L.fin.length}</td></tr>
+    <tr><td>Riwayat saldo marketplace</td><td class="n">${L.wd.length}</td></tr>
+    <tr><td>Pesanan</td><td class="n">${L.ord.length}</td></tr>
+    <tr><td>Data iklan</td><td class="n">${L.ads.length}</td></tr>
+    <tr><td>Ringkasan laporan &amp; dana belum cair</td><td class="n">${L.sums.length + (L.hold ? 1 : 0)}</td></tr>
+    <tr><td><label style="display:flex;flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-weight:500"><input type="checkbox" id="lg_hpp" style="min-height:auto;width:18px;height:18px"> Ikut hapus master HPP (${L.hpp.length} variasi)</label></td><td class="n"></td></tr>
+   </tbody></table>
+   <p class="small muted">Bulan yang terkena: ${L.months.map(mName).join(', ') || '–'}.${L.locked.length ? ' <span class="neg">Bulan ' + L.locked.map(mName).join(', ') + ' sudah tutup buku; buka kuncinya dulu.</span>' : ''}</p>
+   <div class="row"><button class="ghost" data-act="legacy" ${L.locked.length ? 'disabled' : ''}>Unduh backup lalu hapus</button></div></div>`;
+}
+async function legacyDelete(withHpp) {
+  const L = legacy();
+  if (L.locked.length) throw new Error('buka kunci ' + L.locked.map(mName).join(', ') + ' dulu');
+  await backup(true);
+  const keys = new Set();
+  for (const x of L.fin) { keys.add('fin|' + S.fin[x].sd); delete S.fin[x]; }
+  for (const x of L.wd) { keys.add('wd|' + S.wd[x].d); delete S.wd[x]; }
+  for (const x of L.ord) { keys.add('ord|' + S.ord[x].cd); delete S.ord[x]; }
+  for (const x of L.ads) { keys.add('ads|' + M(S.ads[x].d)); delete S.ads[x]; }
+  await saveDocs(keys);
+  if (L.sums.length) { L.sums.forEach(x => delete S.sums[x]); await cfgSave('sums', { r: S.sums }); }
+  if (L.hold) { S.hold = null; await del(BASE + '/cfg/hold'); }
+  if (withHpp && L.hpp.length) { L.hpp.forEach(x => delete S.hpp[x]); await cfgSave('hpp', { c: S.hpp }); }
+  note('Data import lama dihapus: ' + L.fin.length + ' transaksi, ' + L.wd.length + ' riwayat saldo, ' + L.ord.length + ' pesanan, ' + L.ads.length + ' data iklan' + (withHpp ? ', ' + L.hpp.length + ' HPP' : '') + '. Backup sudah diunduh. Sekarang import ulang file-filenya.', true);
+}
+
 /* ---- backup ---- */
 const BK_COLS = ['fin', 'wd', 'ord', 'ads', 'ent', 'lock', 'cfg', 'imp', 'off'];
-async function backup() {
+async function backup(silent) {
   try {
     const docs = {};
     for (const c of BK_COLS) { const snap = await db.collection(BASE + '/' + c).get(); for (const d of snap.docs) docs[BASE + '/' + c + '/' + d.id] = d.data(); }
     if (!dl) throw new Error('unduhan tidak tersedia di tampilan ini');
     await dl.save({ filename: 'ronaya-backup-' + today() + '.json', data: JSON.stringify({ app: 'keuangan-ronaya', v: 1, at: new Date().toISOString(), docs }) });
+    if (silent) return;
     note('Backup berisi ' + Object.keys(docs).length + ' dokumen sudah diunduh.', true);
-  } catch (e) { if (!e || e.code !== 'declined') note('Backup gagal: ' + (e && e.message || e)); }
+  } catch (e) { if (silent) throw new Error('backup gagal diunduh, data tidak dihapus'); if (!e || e.code !== 'declined') note('Backup gagal: ' + (e && e.message || e)); }
   render();
 }
 async function restore(file) {
@@ -1351,6 +1394,7 @@ document.addEventListener('click', e => {
   if (a === 'mprev' || a === 'mnext') { const ms = months(), i = ms.indexOf(cur), j = a === 'mprev' ? i + 1 : i - 1; if (ms[j]) { cur = ms[j]; render(); } }
   if (a === 'chsel') { chSel = b.dataset.c; render(); }
   if (a === 'tplmodal') tplModal();
+  if (a === 'legacy') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin? Klik lagi untuk menghapus'; return; } b.disabled = true; b.textContent = 'Menghapus…'; guard(() => legacyDelete(!!($('#lg_hpp') || {}).checked), 'admin'); }
   if (a === 'offadd') { $('#orows').insertAdjacentHTML('beforeend', offRow()); return; }
   if (a === 'offdel') { const rows = document.querySelectorAll('[data-orow]'); if (rows.length > 1) b.closest('[data-orow]').remove(); else b.closest('[data-orow]').querySelectorAll('input').forEach(i => i.value = i.dataset.oq !== undefined ? '1' : ''); offCalc(); return; }
   if (a === 'deloff') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin?'; return; } guard(async () => { const id = b.dataset.id, x = S.off[id]; delete S.off[id]; await saveDocs(new Set(['off|' + x.d])); lastDel = { kind: 'off', id, x }; note('Penjualan offline ' + rp(offTotal(x)) + ' dihapus.', true, { act: 'restoredel', label: 'Kembalikan' }); }); }
