@@ -571,14 +571,15 @@ function cum(S, m) {
   const saldoSP = spLast ? spLast.bal : spAwal;
   let talangan = 0;
   for (const r of Object.values(S.fin)) if (r.sd <= end && cls(S, r.ty) === 'talangan') talangan += r.amt;
-  let rek = (N(S.set && S.set.saldoRek) || 0) + ditarik, modal = 0, prive = 0, bahan = 0, opex = 0, topup = 0, awal = 0;
+  let rek = (N(S.set && S.set.saldoRek) || 0) + ditarik, modal = 0, prive = 0, bahan = 0, opex = 0, topup = 0, awal = 0, setor = 0, adjRek = 0, adjKas = 0;
   for (const e of Object.values(S.ent || {})) { if (e.d > end) continue;
-    if (e.k === 'modal') modal += e.amt; else if (e.k === 'prive') prive += e.amt; else if (e.k === 'bahan') bahan += e.amt; else if (e.k === 'biaya') opex += e.amt; else if (e.k === 'topup') topup += e.amt; else if (e.k === 'awal') awal += e.amt; }
+    if (e.k === 'modal') modal += e.amt; else if (e.k === 'prive') prive += e.amt; else if (e.k === 'bahan') bahan += e.amt; else if (e.k === 'biaya') opex += e.amt; else if (e.k === 'topup') topup += e.amt; else if (e.k === 'awal') awal += e.amt; else if (e.k === 'setor') setor += e.amt; else if (e.k === 'adj') { if (e.akun === 'kas') adjKas += e.amt; else adjRek += e.amt; } }
   for (const r of Object.values(S.rec || {})) { let x = r.from; while (x <= m && (!r.to || x <= r.to)) { opex += r.amt; x = nextM(x); } }
   let kas = N(S.set && S.set.saldoKas) || 0, offRek = 0;
   for (const o of Object.values(S.off || {})) { if (o.d > end) continue; if (o.pay === 'tunai') kas += offTotal(o); else offRek += offTotal(o); }
-  rek += offRek + modal - prive - bahan - opex - topup - awal;
-  return { kas, offRek, saldo, saldoSP, spAwal, spMasukM, spKeluarM, talangan, ditarik, masukM, tarikM, rek, modal, prive, bahan, opex, topup, awal };
+  kas += adjKas - setor;
+  rek += offRek + modal - prive - bahan - opex - topup - awal + setor + adjRek;
+  return { setor, adjRek, adjKas, kas, offRek, saldo, saldoSP, spAwal, spMasukM, spKeluarM, talangan, ditarik, masukM, tarikM, rek, modal, prive, bahan, opex, topup, awal };
 }
 function modalSum(S, m, labaOf) {
   const end = m + '-31', R = { disetor: 0, pinjaman: 0, prive: 0, awal: { stok: 0, aset: 0, biaya: 0 }, awalBy: {}, labaKum: 0, bulan: 0, first: '' };
@@ -750,6 +751,8 @@ const ROUTES = [['ringkasan', 'Ringkasan'], ['import', 'Import data'], ['temuan'
 const VIEWS = { offline: vOffline, modal: vModal, ringkasan: vDash, import: vImport, temuan: vTemuan, laba: vLaba, produk: vProduk, keuangan: vKeu, master: vMaster };
 const icon = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
 const head = (t, p, act = '') => `<div class="ph"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div>${act ? `<div class="row">${act}</div>` : ''}</div>`;
+const realM = () => months()[0] || M(today());
+const real = () => cum(S, realM());
 const hasFin = (m, c) => (c !== 'off' && Object.values(S.fin).some(r => M(r.sd) === m && (!c || chOf(r) === c))) || ((!c || c === 'off') && Object.values(S.off).some(o => M(o.d) === m));
 
 function render() {
@@ -759,7 +762,8 @@ function render() {
   const nh = allHolds();
   $('#nav').innerHTML = ROUTES.filter(r => !r[2] || r[2] === ROLE).map(([k, t]) => `<a href="#${k}" class="${k === route ? 'on' : ''}">${icon(k)}<span>${t}</span>${k === 'temuan' && nh ? `<span class="dot">${nh}</span>` : ''}</a>`).join('');
   const h = holds(chk(cur)).length;
-  $('#status').innerHTML = !hasFin(cur) && !locked(cur) ? '<span class="pill lock">Belum ada data bulan ini</span>' : locked(cur) ? '<span class="pill lock">Sudah tutup buku</span>' : h ? `<a href="#temuan" style="text-decoration:none"><span class="pill hold">${h} perlu dicek</span></a>` : '<span class="pill ok">Semua data cocok</span>';
+  const RB = real();
+  $('#status').innerHTML = `<a href="#keuangan" style="text-decoration:none;margin-right:10px" title="Saldo saat ini, tidak tergantung bulan"><span class="pill ok">Rekening ${rp(RB.rek)} · Kas ${rp(RB.kas)}</span></a>` + (!hasFin(cur) && !locked(cur) ? '<span class="pill lock">Belum ada data bulan ini</span>' : locked(cur) ? '<span class="pill lock">Sudah tutup buku</span>' : h ? `<a href="#temuan" style="text-decoration:none"><span class="pill hold">${h} perlu dicek</span></a>` : '<span class="pill ok">Semua data cocok</span>');
   document.body.className = 'r-' + ROLE;
   const v = VIEWS[route] || vDash;
   $('#view').innerHTML = (flash ? `<div class="msg ${flash.ok ? 'ok' : ''}" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"><span>${esc(flash.t)}</span>${flash.a ? `<button class="ghost sm" data-act="${esc(flash.a.act)}">${esc(flash.a.label)}</button>` : ''}</div>` : '') + v();
@@ -1072,7 +1076,15 @@ function vKeu() {
   const ck = chk(m), sumC = ck.filter(c => c.key.startsWith('sum:')), wdC = ck.filter(c => c.key.startsWith('wd:'));
   const hold = S.hold ? S.hold.rows.reduce((a, r) => a + r.est, 0) : 0;
   const st = l => !l.length ? '<span class="pill ok">Cocok</span>' : l.every(c => c.ack) ? '<span class="pill info">Selisih, sudah dicek</span>' : '<span class="pill hold">Selisih</span>';
-  return head('Posisi uang akhir ' + esc(mName(m)), 'Di mana uang Ronaya berada: saldo marketplace, rekening, talangan, dan dana yang belum cair.') +
+  const RB = real(), tot = RB.rek + RB.kas + RB.saldo + RB.saldoSP;
+  const realSec = `<section class="hero"><div><small>Uang tersedia saat ini · tidak tergantung bulan</small><div class="big ${tot < 0 ? 'neg' : ''}">${rp(tot)}</div>
+   <p>Dihitung dari seluruh catatan sejak saldo awal: modal masuk, penjualan, penarikan marketplace, pengeluaran, prive, dan setoran. Talangan TikTok ${rp(RB.talangan)} belum dikurangkan.</p></div>
+   <div class="flow">${[['Rekening Ronaya', RB.rek], ['Kas tunai', RB.kas], ['Saldo TikTok', RB.saldo], ['Saldo Penjual Shopee', RB.saldoSP]].map(([l, v]) => `<div><span>${l}</span><b>${rp(v)}</b><i><em style="width:${tot > 0 ? Math.max(0, Math.min(100, v / tot * 100)).toFixed(1) : 0}%"></em></i></div>`).join('')}</div></section>
+  <div class="card" data-need="edit"><h2>Cocokkan dengan saldo sebenarnya</h2><p class="small muted" style="margin-top:-6px">Cek saldo di mobile banking dan uang tunai di laci. Kalau berbeda, catat selisihnya sebagai penyesuaian supaya saldo di aplikasi sama dengan uang yang benar-benar ada. Penyesuaian tidak mengubah laba.</p>
+   <form class="form" id="adjform"><label>Akun<select id="a_k"><option value="rek">Rekening Ronaya</option><option value="kas">Kas tunai</option></select></label><label>Saldo sebenarnya<input id="a_v" class="money" inputmode="numeric" placeholder="Rp 0" required></label><label>Catatan<input id="a_n" placeholder="Opsional, mis. biaya admin bank"></label><button type="submit">Cek &amp; samakan</button></form>
+   <p class="small muted" id="a_info" style="margin:10px 0 0">Saldo di aplikasi: rekening ${rp(RB.rek)}, kas ${rp(RB.kas)}.</p></div>
+  <h2 class="sec">Posisi akhir ${esc(mName(m))}</h2>`;
+  return head('Posisi uang', 'Di mana uang Ronaya berada saat ini, dan rincian per bulan.') + realSec +
   `<div class="kpis"><div class="kpi"><small>Saldo TikTok</small><b>${rp(C.saldo)}</b></div><div class="kpi"><small>Saldo Penjual Shopee</small><b>${rp(C.saldoSP)}</b></div><div class="kpi"><small>Rekening Ronaya</small><b class="${cl(C.rek)}">${rp(C.rek)}</b></div><div class="kpi"><small>Kas tunai</small><b>${rp(C.kas)}</b></div><div class="kpi"><small>Talangan TikTok</small><b>${rp(C.talangan)}</b></div></div>
   <div class="grid">
   <div class="card"><h2>Saldo TikTok</h2><table><tbody>
@@ -1097,6 +1109,8 @@ function vKeu() {
    <tr><td>Biaya operasional</td><td class="n">${rp(-C.opex)}</td></tr>
    <tr><td>Top-up iklan dari rekening</td><td class="n">${rp(-C.topup)}</td></tr>
    <tr><td>Pengeluaran awal</td><td class="n">${rp(-C.awal)}</td></tr>
+   <tr><td>Setoran kas ke rekening</td><td class="n">${rp(C.setor)}</td></tr>
+   ${C.adjRek ? `<tr><td>Penyesuaian saldo</td><td class="n">${rp(C.adjRek)}</td></tr>` : ''}
    <tr class="fin"><td>Perkiraan saldo</td><td class="n ${cl(C.rek)}">${rp(C.rek)}</td></tr></tbody></table>
    <p class="small muted" style="margin:12px 0 0">Kumulatif sampai akhir bulan. Biaya operasional dan bahan baku dianggap dibayar dari rekening.</p></div></div>
   <div class="card"><h2>Sumber dana iklan <small>${esc(mName(m))}</small></h2><table><tbody>${barRows([['Belanja iklan TikTok', Rt.ads, ''], ['Belanja iklan Shopee', Rs.ads, ''], ['Dari saldo TikTok', -Rt.danaIklan, 'c'], ['Dari Saldo Penjual Shopee', -Rs.danaIklan, 'c'], ['Top-up dari rekening', topRek, 'c'], ['Dari modal pribadi', modalIklan, 'c'], ['Belum diketahui sumbernya', Math.max(0, R.ads + R.danaIklan - modalIklan - topRek), 'r']], Math.max(Rt.ads, Rs.ads, 1))}</tbody></table>
@@ -1208,9 +1222,10 @@ function tplModal() {
 }
 
 /* ---- Input & master ---- */
-const KINDS = { biaya: 'Biaya operasional', bahan: 'Belanja bahan baku', topup: 'Top-up iklan', modal: 'Modal masuk', awal: 'Pengeluaran awal', prive: 'Prive' };
-const entCat = e => e.k === 'modal' ? (MODAL_SRC[e.src || 'pribadi'] + (e.tuj === 'iklan' ? ' · top-up iklan' : '')) : e.k === 'topup' ? CH[e.mk] || '' : e.cat || '';
-const KHINT = { biaya: 'Mengurangi laba bulan ini.', bahan: 'Tidak mengurangi laba; menjadi biaya lewat HPP saat barang terjual.', modal: 'Uang pribadi yang masuk ke Ronaya. Tidak mengubah laba.', awal: 'Uang keluar sebelum Ronaya rutin jualan: stok awal, peralatan, desain, sampel. Tidak masuk laba bulanan; tampil di halaman Modal.', topup: 'Transfer dari rekening ke saldo iklan. Tidak mengubah laba; biaya iklan diambil dari laporan iklan.', prive: 'Uang Ronaya yang diambil untuk pribadi. Tidak mengubah laba.' };
+const KINDS = { biaya: 'Biaya operasional', bahan: 'Belanja bahan baku', topup: 'Top-up iklan', modal: 'Modal masuk', awal: 'Pengeluaran awal', prive: 'Prive', setor: 'Setor kas ke rekening', adj: 'Penyesuaian saldo' };
+const KFORM = ['biaya', 'bahan', 'topup', 'modal', 'awal', 'prive', 'setor'];
+const entCat = e => e.k === 'adj' ? (e.akun === 'kas' ? 'Kas tunai' : 'Rekening') : e.k === 'modal' ? (MODAL_SRC[e.src || 'pribadi'] + (e.tuj === 'iklan' ? ' · top-up iklan' : '')) : e.k === 'topup' ? CH[e.mk] || '' : e.cat || '';
+const KHINT = { biaya: 'Mengurangi laba bulan ini.', bahan: 'Tidak mengurangi laba; menjadi biaya lewat HPP saat barang terjual.', modal: 'Uang pribadi yang masuk ke Ronaya. Tidak mengubah laba.', setor: 'Uang tunai hasil penjualan offline yang disetor ke rekening. Kas berkurang, rekening bertambah; laba tidak berubah.', awal: 'Uang keluar sebelum Ronaya rutin jualan: stok awal, peralatan, desain, sampel. Tidak masuk laba bulanan; tampil di halaman Modal.', topup: 'Transfer dari rekening ke saldo iklan. Tidak mengubah laba; biaya iklan diambil dari laporan iklan.', prive: 'Uang Ronaya yang diambil untuk pribadi. Tidak mengubah laba.' };
 function vMaster() {
   const tabs = { input: 'Input transaksi', rutin: 'Biaya rutin', hpp: 'Master HPP', sku: 'Pemetaan SKU', jenis: 'Jenis transaksi', set: 'Pengaturan' };
   return head('Input &amp; master', 'Catat transaksi di luar marketplace dan atur data master.') + `<div class="seg" role="tablist">${Object.entries(tabs).map(([k, t]) => `<button class="${k === masterTab ? 'on' : ''}" data-act="mtab" data-t="${k}" role="tab" aria-selected="${k === masterTab}">${t}</button>`).join('')}</div>` + ({ input: mInput, rutin: mRutin, hpp: mHpp, sku: mSku, jenis: mJenis, set: mSet }[masterTab])();
@@ -1220,7 +1235,7 @@ function mInput() {
   const tot = k => list.filter(e => e.k === k).reduce((a, e) => a + e.amt, 0);
   return `<div class="card" data-need="edit"><h2>Catat transaksi</h2>
   <form id="entform" data-k="${kindSel}">
-   <div class="seg" id="kseg">${Object.entries(KINDS).map(([k, t]) => `<button type="button" class="${k === kindSel ? 'on' : ''}" data-kind="${k}">${t}</button>`).join('')}</div>
+   <div class="seg" id="kseg">${KFORM.map(k => [k, KINDS[k]]).map(([k, t]) => `<button type="button" class="${k === kindSel ? 'on' : ''}" data-kind="${k}">${t}</button>`).join('')}</div>
    <p class="small muted" id="khint" style="margin:-6px 0 14px">${KHINT[kindSel]}</p>
    <div class="form">
     <label>Tanggal<input type="date" id="e_d" value="${m === M(today()) ? today() : m + '-01'}" required></label>
@@ -1233,7 +1248,7 @@ function mInput() {
     <label>Catatan<input id="e_n" placeholder="Opsional"></label>
     <button type="submit" ${lk ? 'disabled' : ''}>Simpan</button>
    </div></form>${lk ? '<p class="small neg" style="margin:10px 0 0">Bulan ini sudah tutup buku.</p>' : ''}</div>
-  <div class="kpis">${Object.entries(KINDS).map(([k, t]) => `<div class="kpi"><small>${t}</small><b>${rp(tot(k))}</b></div>`).join('')}</div>
+  <div class="kpis">${KFORM.map(k => [k, KINDS[k]]).map(([k, t]) => `<div class="kpi"><small>${t}</small><b>${rp(tot(k))}</b></div>`).join('')}</div>
   <div class="card"><h2>Transaksi ${esc(mName(m))} <small>${list.length} catatan, belum termasuk biaya rutin</small></h2>
   ${list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Tanggal</th><th>Jenis</th><th>Kategori</th><th>Catatan</th><th class="n">Nominal</th><th>Oleh</th><th></th></tr></thead><tbody>${list.map(e => `<tr><td>${esc(e.d)}</td><td>${esc(KINDS[e.k])}</td><td>${esc(entCat(e))}</td><td>${esc(e.note)}</td><td class="n">${rp(e.amt)}</td><td class="small muted">${esc(e.by || '')}</td><td class="n">${lk ? '' : `<button class="ghost sm" data-need="edit" data-act="delent" data-id="${esc(e.id)}">Hapus</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada transaksi bulan ini.</p>'}</div>`;
 }
@@ -1322,7 +1337,8 @@ let logout = () => {};
 
 /* ---- aksi ---- */
 async function guard(fn, need = 'edit') {
-  try { if (need === 'admin' ? !isAdmin() : !canEdit()) throw new Error('akun Anda tidak punya izin untuk tindakan ini'); await fn(); } catch (e) { note(e && e.code === 'invalid_argument' ? 'Anda tidak punya izin mengubah data aplikasi ini.' : 'Gagal: ' + (e && e.message || e)); }
+  try {
+    if (need === 'admin' ? !isAdmin() : !canEdit()) throw new Error('akun Anda tidak punya izin untuk tindakan ini'); await fn(); } catch (e) { if (e === 'skip') return; note(e && e.code === 'invalid_argument' ? 'Anda tidak punya izin mengubah data aplikasi ini.' : 'Gagal: ' + (e && e.message || e)); }
   render();
 }
 const amount = v => { const n = Number(String(v).replace(/[^\d]/g, '')); return n > 0 ? n : 0; };
@@ -1386,6 +1402,16 @@ document.addEventListener('submit', e => {
     S.ent[uid()] = ent; await saveDocs(new Set(['ent|' + M(d)])); note('Tersimpan: ' + KINDS[k] + ' ' + rp(amt) + '.', true);
   });
   if (f.id === 'offform') guard(offSave);
+  if (f.id === 'adjform') guard(async () => {
+    const ak = $('#a_k').value, v = amount($('#a_v').value), RB = real(), now = ak === 'kas' ? RB.kas : RB.rek, diff = v - now;
+    if (!T($('#a_v').value)) throw new Error('isi saldo sebenarnya');
+    if (!diff) { note('Saldo ' + (ak === 'kas' ? 'kas' : 'rekening') + ' sudah sama: ' + rp(v) + '.', true); return; }
+    const btn = f.querySelector('button[type=submit]');
+    if (f.dataset.sure !== ak + v) { f.dataset.sure = ak + v; btn.textContent = 'Catat selisih ' + rp(diff); $('#a_info').textContent = 'Di aplikasi ' + rp(now) + ', sebenarnya ' + rp(v) + '. Selisih ' + rp(diff) + ' akan dicatat sebagai penyesuaian tanggal hari ini. Klik lagi untuk menyimpan.'; throw 'skip'; }
+    const d = today(); if (locked(M(d))) throw new Error(mName(M(d)) + ' sudah tutup buku');
+    S.ent[uid()] = { d, k: 'adj', akun: ak, amt: diff, note: T($('#a_n').value) || 'Penyesuaian ke saldo sebenarnya', by: ME };
+    await saveDocs(new Set(['ent|' + M(d)])); note('Penyesuaian ' + rp(diff) + ' dicatat. Saldo ' + (ak === 'kas' ? 'kas' : 'rekening') + ' sekarang ' + rp(v) + '.', true);
+  });
   if (f.id === 'recform') guard(async () => { const amt = amount($('#r_a').value), from = $('#r_f').value; if (!amt || !from) throw new Error('isi nominal dan bulan mulai'); S.rec[uid()] = { cat: $('#r_c').value, amt, from, to: '', note: T($('#r_n').value) }; await cfgSave('rec', { r: S.rec }); note('Biaya rutin ditambahkan.', true); });
   if (f.id === 'setform') guard(async () => { if (!isAdmin()) throw new Error('hanya admin'); S.set = { saldoKas: amount($('#s_ks').value), saldoTT: amount($('#s_tt').value), saldoRek: amount($('#s_rk').value), saldoSP: T($('#s_sp').value) ? amount($('#s_sp').value) : '' }; await cfgSave('set', S.set); note('Saldo awal disimpan.', true); });
   if (f.id === 'catform') guard(async () => { if (!isAdmin()) throw new Error('hanya admin'); const l = $('#c_l').value.split(',').map(T).filter(Boolean); if (!l.length) throw new Error('minimal satu kategori'); S.cats = l; await cfgSave('cats', { list: l }); note('Kategori disimpan.', true); });
