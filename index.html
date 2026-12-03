@@ -601,6 +601,26 @@ function modalSum(S, m, labaOf) {
   R.kembali = R.disetor ? (R.labaKum - R.awal.biaya) / R.disetor : 0;
   return R;
 }
+function ledger(S, akun, upto) {
+  const rows = [], add = (d, ket, src, amt, ref) => { if (amt && d && d <= upto + '-31') rows.push({ d, ket, src, amt, ref }); };
+  if (akun === 'rek') {
+    for (const w of Object.values(S.wd)) if (w.ty === 'Withdrawal') add(w.d, 'Penarikan saldo ' + CH[chOf(w)] + (w.acct ? ' ke ' + w.acct : ''), CH[chOf(w)], -w.amt);
+    for (const o of Object.values(S.off || {})) if (o.pay !== 'tunai') add(o.d, 'Penjualan offline (' + (PAY[o.pay] || o.pay) + ')' + (o.buyer ? ' · ' + o.buyer : ''), 'Offline', offTotal(o));
+  } else for (const o of Object.values(S.off || {})) if (o.pay === 'tunai') add(o.d, 'Penjualan offline tunai' + (o.buyer ? ' · ' + o.buyer : ''), 'Offline', offTotal(o));
+  const sign = { modal: 1, prive: -1, bahan: -1, biaya: -1, topup: -1, awal: -1 }, lbl = { modal: 'Modal masuk', prive: 'Prive', bahan: 'Belanja bahan baku', biaya: 'Biaya operasional', topup: 'Top-up iklan', awal: 'Pengeluaran awal' };
+  for (const e of Object.values(S.ent || {})) {
+    const ket = (lbl[e.k] || '') + (e.cat ? ' · ' + e.cat : '') + (e.k === 'topup' && e.mk ? ' · ' + CH[e.mk] : '') + (e.k === 'modal' && e.src ? ' · ' + MODAL_SRC[e.src] : '') + (e.note ? ' — ' + e.note : '');
+    if (akun === 'rek' && sign[e.k]) add(e.d, ket, 'Input', sign[e.k] * e.amt);
+    if (e.k === 'setor') add(e.d, 'Setor kas ke rekening' + (e.note ? ' — ' + e.note : ''), 'Input', akun === 'rek' ? e.amt : -e.amt);
+    if (e.k === 'adj' && (e.akun === 'kas' ? 'kas' : 'rek') === akun) add(e.d, 'Penyesuaian saldo' + (e.note ? ' — ' + e.note : ''), 'Penyesuaian', e.amt);
+  }
+  if (akun === 'rek') for (const r of Object.values(S.rec || {})) { let x = r.from; while (x <= upto && (!r.to || x <= r.to)) { add(x + '-01', 'Biaya operasional · ' + r.cat + ' (rutin)' + (r.note ? ' — ' + r.note : ''), 'Rutin', -r.amt); x = nextM(x); } }
+  rows.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : b.amt - a.amt);
+  let bal = N(S.set && (akun === 'rek' ? S.set.saldoRek : S.set.saldoKas)) || 0;
+  const open = bal;
+  for (const r of rows) { bal += r.amt; r.bal = bal; }
+  return { open, rows, close: bal };
+}
 function nextM(m) { let [y, mo] = m.split('-').map(Number); mo++; if (mo > 12) { mo = 1; y++; } return y + '-' + pad(mo); }
 
 function checks(S, m) {
@@ -637,7 +657,7 @@ function checks(S, m) {
 }
 function holds(list) { return list.filter(c => c.lvl === 'tahan' && !c.ack); }
 
-if (typeof module !== 'undefined') module.exports = { offTotal, modalSum, AWAL_CATS, detect, laba, produk, cum, checks, holds, hppAt, N, D, M, nextM, TX_DEFAULT, parseSpAds };
+if (typeof module !== 'undefined') module.exports = { ledger, offTotal, modalSum, AWAL_CATS, detect, laba, produk, cum, checks, holds, hppAt, N, D, M, nextM, TX_DEFAULT, parseSpAds };
 /* ===== END LOGIC ===== */
 
 const BASE = 'data/ronaya';
@@ -732,7 +752,7 @@ function P_(m, c = 'all') { if (!locked(m)) return produk(S, m, c); const k = S.
 function chk(m) { return locked(m) ? [] : checks(S, m); }
 function allHolds() { let n = 0; for (const m of months()) n += holds(chk(m)).length; return n; }
 
-let kindSel = 'biaya', chSel = 'all', ROLE = 'admin', ME = '';
+let mutAkun = 'rek', mutAll = false, kindSel = 'biaya', chSel = 'all', ROLE = 'admin', ME = '';
 const canEdit = () => ROLE === 'admin' || ROLE === 'staf', isAdmin = () => ROLE === 'admin';
 const ROLE_NAME = { admin: 'Admin', staf: 'Staf', viewer: 'Lihat saja' };
 const chSeg = () => `<div class="seg" style="margin:0">${[['all', 'Gabungan'], ['tt', 'TikTok'], ['sp', 'Shopee'], ['off', 'Offline']].map(([k, t]) => `<button class="${k === chSel ? 'on' : ''}" data-act="chsel" data-c="${k}">${t}</button>`).join('')}</div>`;
@@ -744,11 +764,12 @@ const IC = {
   produk: '<path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/>',
   keuangan: '<path d="M3 7h18v13H3zM3 7l3-4h12l3 4M16 13h2"/>',
   offline: '<path d="M3 9l1.5-5h15L21 9M3 9h18M3 9v11h18V9M9 20v-6h6v6"/>',
+  mutasi: '<path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/>',
   modal: '<path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
   master: '<path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4"/>'
 };
-const ROUTES = [['ringkasan', 'Ringkasan'], ['import', 'Import data'], ['temuan', 'Temuan'], ['laba', 'Laba rugi'], ['produk', 'Produk'], ['offline', 'Penjualan offline'], ['keuangan', 'Posisi uang'], ['modal', 'Modal'], ['master', 'Input & master']];
-const VIEWS = { offline: vOffline, modal: vModal, ringkasan: vDash, import: vImport, temuan: vTemuan, laba: vLaba, produk: vProduk, keuangan: vKeu, master: vMaster };
+const ROUTES = [['ringkasan', 'Ringkasan'], ['import', 'Import data'], ['temuan', 'Temuan'], ['laba', 'Laba rugi'], ['produk', 'Produk'], ['offline', 'Penjualan offline'], ['keuangan', 'Posisi uang'], ['mutasi', 'Mutasi rekening'], ['modal', 'Modal'], ['master', 'Input & master']];
+const VIEWS = { mutasi: vMutasi, offline: vOffline, modal: vModal, ringkasan: vDash, import: vImport, temuan: vTemuan, laba: vLaba, produk: vProduk, keuangan: vKeu, master: vMaster };
 const icon = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
 const head = (t, p, act = '') => `<div class="ph"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div>${act ? `<div class="row">${act}</div>` : ''}</div>`;
 const realM = () => months()[0] || M(today());
@@ -1183,6 +1204,31 @@ async function offSave() {
   note('Penjualan offline ' + rp(g - disc) + ' tersimpan.', true);
 }
 
+/* ---- Mutasi rekening ---- */
+function mutData() {
+  const G = ledger(S, mutAkun, mutAll ? realM() : cur);
+  if (mutAll) return { open: G.open, rows: G.rows, close: G.close };
+  const before = G.rows.filter(r => r.d < cur + '-01'), rows = G.rows.filter(r => M(r.d) === cur);
+  const open = before.length ? before[before.length - 1].bal : G.open;
+  return { open, rows, close: rows.length ? rows[rows.length - 1].bal : open };
+}
+function vMutasi() {
+  const D = mutData(), inn = D.rows.filter(r => r.amt > 0).reduce((a, r) => a + r.amt, 0), out = D.rows.filter(r => r.amt < 0).reduce((a, r) => a + r.amt, 0);
+  const nm = mutAkun === 'rek' ? 'Rekening Ronaya' : 'Kas tunai', per = mutAll ? 'semua periode' : mName(cur);
+  const seg = (v, cur_, act, opts) => `<div class="seg" style="margin:0">${opts.map(([k, t]) => `<button class="${k === cur_ ? 'on' : ''}" data-act="${act}" data-v="${k}">${t}</button>`).join('')}</div>`;
+  return head('Mutasi ' + (mutAkun === 'rek' ? 'rekening' : 'kas'), 'Semua uang masuk dan keluar ' + (mutAkun === 'rek' ? 'rekening Ronaya' : 'kas tunai') + ' menurut catatan di aplikasi, dengan saldo berjalan.', seg(0, mutAkun, 'mutakun', [['rek', 'Rekening'], ['kas', 'Kas tunai']]) + seg(0, mutAll ? 'all' : 'm', 'mutper', [['m', 'Bulan ini'], ['all', 'Semua']]) + '<button class="ghost sm" data-act="xmutasi">Unduh Excel</button>') +
+  `<div class="kpis"><div class="kpi"><small>Saldo awal</small><b>${rp(D.open)}</b><span>${mutAll ? 'Saldo awal di Pengaturan' : 'Awal ' + esc(mName(cur))}</span></div><div class="kpi"><small>Uang masuk</small><b>${rp(inn)}</b><span>${D.rows.filter(r => r.amt > 0).length} transaksi</span></div><div class="kpi"><small>Uang keluar</small><b>${rp(out)}</b><span>${D.rows.filter(r => r.amt < 0).length} transaksi</span></div><div class="kpi"><small>Saldo akhir</small><b class="${cl(D.close)}">${rp(D.close)}</b><span>${mutAll ? 'Saat ini' : 'Akhir ' + esc(mName(cur))}</span></div></div>
+  <div class="card"><h2>${esc(nm)} <small>${esc(per)} · ${D.rows.length} mutasi</small></h2>${D.rows.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Tanggal</th><th>Keterangan</th><th>Sumber</th><th class="n">Masuk</th><th class="n">Keluar</th><th class="n">Saldo</th></tr></thead><tbody>
+   <tr><td class="muted">${mutAll ? '' : esc(cur + '-01')}</td><td class="muted">Saldo awal</td><td></td><td class="n"></td><td class="n"></td><td class="n"><b>${rp(D.open)}</b></td></tr>
+   ${D.rows.map(r => `<tr><td style="white-space:nowrap">${esc(r.d)}</td><td>${esc(r.ket)}</td><td class="small muted">${esc(r.src)}</td><td class="n">${r.amt > 0 ? rp(r.amt) : ''}</td><td class="n">${r.amt < 0 ? rp(r.amt) : ''}</td><td class="n ${cl(r.bal)}">${rp(r.bal)}</td></tr>`).join('')}
+   <tr class="fin"><td></td><td>Saldo akhir</td><td></td><td class="n">${rp(inn)}</td><td class="n">${rp(out)}</td><td class="n ${cl(D.close)}">${rp(D.close)}</td></tr></tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada mutasi di periode ini.</p>'}
+  <p class="small muted" style="margin:12px 0 0">${mutAkun === 'rek' ? 'Berisi penarikan saldo TikTok dan Shopee, penjualan offline via transfer/QRIS, modal masuk, setoran kas, dan semua pengeluaran yang dicatat (biaya, bahan baku, pengeluaran awal, top-up iklan, prive, biaya rutin per tanggal 1).' : 'Berisi penjualan offline tunai dan setoran kas ke rekening.'} Untuk mengubah atau menghapus mutasi, ubah catatan asalnya di halaman Input &amp; master, Penjualan offline, atau Modal.</p></div>`;
+}
+function xMutasi() {
+  const D = mutData(), nm = mutAkun === 'rek' ? 'Rekening' : 'Kas';
+  xlsx('Mutasi ' + nm + ' Ronaya ' + (mutAll ? 'semua' : cur) + '.xlsx', { Mutasi: [['Tanggal', 'Keterangan', 'Sumber', 'Masuk', 'Keluar', 'Saldo'], ['', 'Saldo awal', '', '', '', D.open]].concat(D.rows.map(r => [r.d, r.ket, r.src, r.amt > 0 ? r.amt : '', r.amt < 0 ? -r.amt : '', r.bal])).concat([['', 'Saldo akhir', '', '', '', D.close]]) });
+}
+
 /* ---- Modal ---- */
 function vModal() {
   const m = cur, R = modalSum(S, m, x => L_(x));
@@ -1394,6 +1440,9 @@ document.addEventListener('click', e => {
   if (a === 'mprev' || a === 'mnext') { const ms = months(), i = ms.indexOf(cur), j = a === 'mprev' ? i + 1 : i - 1; if (ms[j]) { cur = ms[j]; render(); } }
   if (a === 'chsel') { chSel = b.dataset.c; render(); }
   if (a === 'tplmodal') tplModal();
+  if (a === 'mutakun') { mutAkun = b.dataset.v; render(); }
+  if (a === 'mutper') { mutAll = b.dataset.v === 'all'; render(); }
+  if (a === 'xmutasi') xMutasi();
   if (a === 'legacy') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin? Klik lagi untuk menghapus'; return; } b.disabled = true; b.textContent = 'Menghapus…'; guard(() => legacyDelete(!!($('#lg_hpp') || {}).checked), 'admin'); }
   if (a === 'offadd') { $('#orows').insertAdjacentHTML('beforeend', offRow()); return; }
   if (a === 'offdel') { const rows = document.querySelectorAll('[data-orow]'); if (rows.length > 1) b.closest('[data-orow]').remove(); else b.closest('[data-orow]').querySelectorAll('input').forEach(i => i.value = i.dataset.oq !== undefined ? '1' : ''); offCalc(); return; }
