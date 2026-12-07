@@ -127,7 +127,7 @@ body.r-viewer [data-need=edit],body:not(.r-admin) [data-need=admin]{display:none
   <aside class="side">
     <img src="logo-cream.png" alt="Ronaya">
     <nav class="nav" id="nav"></nav>
-    <div class="foot">Keuangan Ronaya · TikTok Shop &amp; Shopee</div>
+    <div class="foot">Keuangan Ronaya · TikTok Shop &amp; Shopee<br>Versi 7 Des 2026</div>
   </aside>
   <div>
     <div class="top">
@@ -907,15 +907,24 @@ async function commit() {
   busy = true; render();
   const keys = new Set(), cfg = new Set(); let log = [];
   const B = { id: 'b' + Date.now().toString(36), at: new Date().toISOString(), by: ME, files: [], add: { fin: [], wd: [], ord: [], ads: [], ent: [] }, prev: { ord: {}, ads: {}, hpp: {}, sums: {} }, log: [] };
+  B.prev.fin = {}; B.prev.wd = {};
+  const upd = (col, x, d) => {
+    const old = S[col][x.id];
+    if (old && JSON.stringify(old) === JSON.stringify(x)) return false;
+    if (old) { if (!(x.id in B.prev[col]) && !B.add[col].includes(x.id)) B.prev[col][x.id] = clone(old); keys.add(col + '|' + (col === 'fin' ? old.sd : old.d)); }
+    else if (!(x.id in B.prev[col])) B.add[col].push(x.id);
+    S[col][x.id] = x; keys.add(col + '|' + d); return true;
+  };
   for (const s of staged) {
     const r = s.r; if (r.error) continue;
     B.files.push({ name: s.name, kind: r.kind });
     if (r.kind === 'fin' || r.kind === 'spfin') {
       let n = 0;
-      for (const x of r.rows) { if (S.fin[x.id] || locked(M(x.sd))) continue; S.fin[x.id] = x; keys.add('fin|' + x.sd); B.add.fin.push(x.id); n++; }
-      for (const x of r.wd) { if (!x.d || S.wd[x.id] || locked(M(x.d))) continue; S.wd[x.id] = x; keys.add('wd|' + x.d); B.add.wd.push(x.id); }
+      // Transaksi yang sudah ada tapi isinya berbeda (mis. dulu terbaca terpotong) diganti dengan versi file terbaru; versi lama disimpan untuk undo.
+      for (const x of r.rows) { if (locked(M(x.sd))) continue; if (upd('fin', x, x.sd)) n++; }
+      for (const x of r.wd) { if (!x.d || locked(M(x.d))) continue; upd('wd', x, x.d); }
       if (r.sum) { const k = (r.sum.ch === 'sp' ? 'sp_' : '') + r.sum.from + '_' + r.sum.to; if (!(k in B.prev.sums)) B.prev.sums[k] = clone(S.sums[k]); S.sums[k] = r.sum; cfg.add('sums'); }
-      log.push(n + ' penghasilan ' + (r.kind === 'spfin' ? 'Shopee' : 'TikTok') + ' baru');
+      log.push(n + ' penghasilan ' + (r.kind === 'spfin' ? 'Shopee' : 'TikTok') + ' baru/diperbarui');
     }
     if (r.kind === 'ord' || r.kind === 'spord') {
       let n = 0;
@@ -967,8 +976,9 @@ async function commit() {
 }
 function batchCounts(B) {
   const p = [];
-  if (B.add.fin.length) p.push(B.add.fin.length + ' transaksi');
-  if (B.add.wd.length) p.push(B.add.wd.length + ' riwayat saldo');
+  const fu = Object.keys((B.prev || {}).fin || {}).length, wu = Object.keys((B.prev || {}).wd || {}).length;
+  if (B.add.fin.length || fu) p.push((B.add.fin.length + fu) + ' transaksi');
+  if (B.add.wd.length || wu) p.push((B.add.wd.length + wu) + ' riwayat saldo');
   if ((B.add.ent || []).length) p.push(B.add.ent.length + ' catatan modal');
   const ou = Object.keys(B.prev.ord).length; if (B.add.ord.length || ou) p.push((B.add.ord.length + ou) + ' pesanan');
   const au = Object.keys(B.prev.ads).length; if (B.add.ads.length || au) p.push((B.add.ads.length + au) + ' data iklan');
@@ -979,6 +989,8 @@ function batchCounts(B) {
 function undoBlock(B) {
   const ms = new Set();
   B.add.fin.forEach(id => S.fin[id] && ms.add(M(S.fin[id].sd)));
+  Object.entries(B.prev.fin || {}).forEach(([id, o]) => { if (S.fin[id]) ms.add(M(S.fin[id].sd)); ms.add(M(o.sd)); });
+  Object.entries(B.prev.wd || {}).forEach(([id, o]) => { if (S.wd[id]) ms.add(M(S.wd[id].d)); ms.add(M(o.d)); });
   B.add.wd.forEach(id => S.wd[id] && ms.add(M(S.wd[id].d)));
   (B.add.ent || []).forEach(id => S.ent[id] && ms.add(M(S.ent[id].d)));
   B.add.ord.forEach(id => S.ord[id] && ms.add(M(S.ord[id].cd)));
@@ -997,6 +1009,8 @@ async function undoImport(id) {
   for (const id2 of B.add.fin) { const x = S.fin[id2]; if (x) { keys.add('fin|' + x.sd); delete S.fin[id2]; } }
   for (const id2 of (B.add.ent || [])) { const x = S.ent[id2]; if (x) { keys.add('ent|' + M(x.d)); delete S.ent[id2]; } }
   for (const id2 of B.add.wd) { const x = S.wd[id2]; if (x) { keys.add('wd|' + x.d); delete S.wd[id2]; } }
+  for (const [id2, old] of Object.entries(B.prev.fin || {})) { const x = S.fin[id2]; if (x) keys.add('fin|' + x.sd); S.fin[id2] = old; keys.add('fin|' + old.sd); }
+  for (const [id2, old] of Object.entries(B.prev.wd || {})) { const x = S.wd[id2]; if (x) keys.add('wd|' + x.d); S.wd[id2] = old; keys.add('wd|' + old.d); }
   for (const id2 of B.add.ord) { const x = S.ord[id2]; if (x) { keys.add('ord|' + x.cd); delete S.ord[id2]; } }
   for (const [id2, old] of Object.entries(B.prev.ord)) { const x = S.ord[id2]; if (x) keys.add('ord|' + x.cd); S.ord[id2] = old; keys.add('ord|' + old.cd); }
   for (const k of B.add.ads) { const x = S.ads[k]; if (x) { keys.add('ads|' + M(x.d)); delete S.ads[k]; } }
