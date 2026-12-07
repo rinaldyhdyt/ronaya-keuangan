@@ -870,7 +870,7 @@ function stagedCard(s, i) {
   if (r.kind === 'spord') { const ex = r.rows.filter(x => S.ord[x.id]).length; info = `${r.rows.length} pesanan · ${r.rows.length - ex} baru · ${ex} diperbarui statusnya`; }
   if (r.kind === 'spbal') { const dup = r.rows.filter(x => S.wd[x.id]).length; info = `${r.rows.length} transaksi saldo · ${r.rows.length - dup} baru · ${r.rows.filter(x => x.ty === 'IklanTopup').length} isi ulang saldo iklan · ${r.rows.filter(x => x.ty === 'Withdrawal').length} penarikan`; }
   if (r.kind === 'spads') info = `${esc(mName(M(r.rows[0].d)))} · ${r.rows[0].camp.length} iklan · biaya ${rp(r.rows[0].cost)}`;
-  if (r.kind === 'fin') { const dup = r.rows.filter(x => S.fin[x.id]).length, lk = r.rows.filter(x => !S.fin[x.id] && locked(M(x.sd))).length; info = `${r.rows.length} transaksi · ${r.rows.length - dup - lk} baru · ${dup} sudah ada${lk ? ' · ' + lk + ' di bulan terkunci (dilewati)' : ''} · ${r.wd.length} riwayat saldo${r.bad.length ? ' · ' + r.bad.length + ' baris tidak terbaca' : ''}`; }
+  if (r.kind === 'fin') { const dup = r.rows.filter(x => S.fin[x.id]).length, lk = r.rows.filter(x => !S.fin[x.id] && locked(M(x.sd))).length; const tot = r.rows.reduce((x, y) => x + y.amt, 0), okSum = !r.sum || Math.abs(r.sum.total - tot) < 1; info = `${okSum ? '' : '<b class="neg">Total detail ' + rp(tot) + ' tidak sama dengan ringkasan di file ' + rp(r.sum.total) + '. Periksa sebelum menyimpan. </b>'}${r.rows.length} transaksi · ${r.rows.length - dup - lk} baru · ${dup} sudah ada${lk ? ' · ' + lk + ' di bulan terkunci (dilewati)' : ''} · ${r.wd.length} riwayat saldo${r.bad.length ? ' · ' + r.bad.length + ' baris tidak terbaca' : ''}`; }
   if (r.kind === 'ord') { const ex = r.rows.filter(x => S.ord[x.id]).length; info = `${r.rows.length} pesanan · ${r.rows.length - ex} baru · ${ex} diperbarui statusnya`; }
   if (r.kind === 'ads') info = `${r.rows.length} hari · belanja iklan ${rp(r.rows.reduce((a, x) => a + x.cost, 0))}`;
   if (r.kind === 'hold') info = `${r.rows.length} transaksi · estimasi ${rp(r.rows.reduce((a, x) => a + x.est, 0))}`;
@@ -888,6 +888,13 @@ async function readFiles(files) {
     try {
       const csv = /\.csv$/i.test(f.name);
       const wb = csv ? XLSX.read((await f.text()).replace(/^\uFEFF/, ''), { type: 'string', raw: true }) : XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
+      // Ekspor TikTok sering mencantumkan jangkauan sheet yang salah (mis. A1:X19 padahal datanya 130 baris).
+      // Hitung ulang jangkauan dari sel yang benar-benar ada supaya tidak ada baris atau kolom yang terpotong.
+      for (const n of wb.SheetNames) {
+        const ws = wb.Sheets[n]; let r1 = 1e9, c1 = 1e9, r2 = -1, c2 = -1;
+        for (const k in ws) { if (k[0] === '!') continue; const a = XLSX.utils.decode_cell(k); if (a.r < r1) r1 = a.r; if (a.c < c1) c1 = a.c; if (a.r > r2) r2 = a.r; if (a.c > c2) c2 = a.c; }
+        if (r2 >= 0) ws['!ref'] = XLSX.utils.encode_range({ s: { r: Math.min(r1, 0), c: Math.min(c1, 0) }, e: { r: r2, c: c2 } });
+      }
       const book = { names: wb.SheetNames, rows: n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }) };
       staged.push({ name: f.name, r: detect(book) });
     } catch (e) { staged.push({ name: f.name, r: { kind: 'unknown', error: 'File tidak bisa dibaca sebagai Excel/CSV.' } }); }
