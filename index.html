@@ -127,7 +127,7 @@ body.r-viewer [data-need=edit],body:not(.r-admin) [data-need=admin]{display:none
   <aside class="side">
     <img src="logo-cream.png" alt="Ronaya">
     <nav class="nav" id="nav"></nav>
-    <div class="foot">Keuangan Ronaya · TikTok Shop &amp; Shopee<br>Versi 7 Des 2026</div>
+    <div class="foot">Keuangan Ronaya · TikTok Shop &amp; Shopee<br>Versi 7 Des 2026 (3)</div>
   </aside>
   <div>
     <div class="top">
@@ -337,12 +337,16 @@ function parseHpp(book) {
   const rows = book.rows('HPP Produk');
   const hi = headerAt(rows, ['Kode Variasi', 'HPP Final']);
   if (hi < 0) return { kind: 'hpp', error: 'Sheet "HPP Produk" tidak memiliki kolom "Kode Variasi" dan "HPP Final".' };
-  const c = cols(rows[hi], ['Nama Produk', 'Warna', 'Ukuran', 'Kode Variasi', 'HPP Final']);
+  const c = cols(rows[hi], ['Nama Produk', 'Warna', 'Ukuran', 'Kode Variasi', 'HPP Final', 'Total HPP', 'Renda Lace']);
+  // Revisi file: "HPP Final" ikut memuat komisi affiliate & pajak (versi TikTok). Komisi affiliate sudah dipotong
+  // langsung di laporan marketplace, jadi yang dipakai adalah HPP produksi = Total HPP + Renda Lace.
+  const withFees = rows[hi].map(T).some(h => /^komisi affiliate/i.test(h) || /^pajak/i.test(h));
+  const prod = withFees && c['Total HPP'] >= 0;
   const out = [];
   for (let k = hi + 1; k < rows.length; k++) {
     const r = rows[k]; if (!r) continue;
     const code = T(r[c['Kode Variasi']]); if (!code) continue;
-    const v = N(r[c['HPP Final']]);
+    const v = prod ? (N(r[c['Total HPP']]) || 0) + (c['Renda Lace'] >= 0 ? N(r[c['Renda Lace']]) || 0 : 0) : N(r[c['HPP Final']]);
     out.push({ code, name: T(r[c['Nama Produk']]), w: T(r[c['Warna']]), s: T(r[c['Ukuran']]), v: isNaN(v) ? 0 : Math.round(v) });
   }
   let po = 0;
@@ -354,7 +358,7 @@ function parseHpp(book) {
       for (const x of out) if (map[x.code] > 0) { x.po = map[x.code]; po++; }
     }
   }
-  return { kind: 'hpp', rows: out, po };
+  return { kind: 'hpp', rows: out, po, prod };
 }
 
 /* ===== Template modal ===== */
@@ -632,7 +636,7 @@ function checks(S, m) {
     if (i.t === 'rumus') add('tahan', 'rumus:' + i.id, 'Rincian pesanan tidak cocok: ' + i.id, 'Jumlah cair ' + i.amt + ' ≠ jumlah rinciannya ' + i.calc, null);
     if (i.t === 'order' && !seen.has('o' + i.id)) { seen.add('o' + i.id); add('tahan', 'order:' + i.id, 'Pesanan ' + i.id + ' belum ada di file Pesanan', 'Import file Pesanan dengan rentang tanggal lebih panjang (bulan sebelumnya s.d. bulan berjalan).', null); }
     if (i.t === 'sku' && !seen.has('s' + i.sku)) { seen.add('s' + i.sku); add('tahan', 'sku:' + i.sku, 'SKU tidak dikenal: ' + i.sku, 'Variasi ' + (i.v || '-') + '. Pasangkan ke Kode Variasi di master HPP.', { kind: 'sku', sku: i.sku }); }
-    if (i.t === 'hpp0' && !seen.has('h' + i.code)) { seen.add('h' + i.code); add('tahan', 'hpp0:' + i.code, 'HPP masih 0: ' + i.code, 'Produk ini terjual tetapi HPP Final-nya kosong. Isi di spreadsheet lalu upload ulang.', null); }
+    if (i.t === 'hpp0' && !seen.has('h' + i.code)) { seen.add('h' + i.code); add('info', 'hpp0:' + i.code, 'HPP belum diisi: ' + i.code, 'Penjualannya tetap dihitung, tetapi HPP-nya sementara 0 sehingga laba tampak lebih tinggi. Setelah HPP-nya diisi di spreadsheet dan di-import ulang, laba bulan ini ikut terhitung ulang otomatis.', null); }
   }
   for (const [k, s] of Object.entries(S.sums || {})) {
     if (M(s.from) > m || M(s.to) < m) continue;
@@ -878,7 +882,7 @@ function stagedCard(s, i) {
   if (r.kind === 'hpp') {
     const first = !Object.keys(S.hpp).length;
     const ch = r.rows.filter(x => S.hpp[x.code] && hppAt(S, x.code, '9999') !== x.v), nw = r.rows.filter(x => !S.hpp[x.code]);
-    info = `${r.rows.length} variasi · ${nw.length} baru · ${ch.length} berubah HPP · ${r.rows.filter(x => !x.v).length} masih HPP 0 · ${r.po || 0} harga jual offline`;
+    info = `${r.rows.length} variasi · ${nw.length} baru · ${ch.length} berubah HPP · ${r.rows.filter(x => !x.v).length} masih HPP 0 · ${r.po || 0} harga jual offline${r.prod ? ' · dipakai HPP produksi (Total HPP + Renda), tanpa komisi affiliate & pajak karena sudah dipotong marketplace' : ''}`;
     if (!first && ch.length) extra = `<div class="a" style="display:block"><label style="max-width:240px">HPP baru berlaku mulai<input type="date" data-hppdate="${i}" value="${esc(s.from || today())}"></label><table class="small" style="margin-top:10px"><tbody>${ch.slice(0, 20).map(x => `<tr><td>${esc(x.code)}</td><td class="n">${rp(hppAt(S, x.code, '9999'))} → ${rp(x.v)}</td></tr>`).join('')}</tbody></table></div>`;
   }
   return `<div class="find"><span class="pill ok">${esc(KIND[r.kind])}</span><div><div class="t">${esc(s.name)}</div><div class="d">${info}</div></div>${extra}</div>`;
@@ -948,10 +952,13 @@ async function commit() {
       for (const x of r.rows) {
         const h = S.hpp[x.code], before = JSON.stringify(h || null);
         let nh;
-        if (!h) nh = { name: x.name, w: x.w, s: x.s, h: [{ f: '2000-01-01', v: x.v }] };
+        if (!h) { nh = { name: x.name, w: x.w, s: x.s, h: [{ f: '2000-01-01', v: x.v }] }; if (x.po > 0) nh.po = x.po; }
         else {
-          nh = clone(h); nh.name = x.name; nh.w = x.w; nh.s = x.s;
-          if (hppAt(S, x.code, '9999') !== x.v) { const f = first ? '2000-01-01' : from; nh.h = nh.h.filter(y => y.f !== f).concat([{ f, v: x.v }]).sort((a, b) => a.f < b.f ? -1 : 1); }
+          nh = clone(h); nh.name = x.name; nh.w = x.w; nh.s = x.s; if (x.po > 0) nh.po = x.po;
+          // HPP yang sebelumnya kosong/0 berlaku mundur ke semua penjualan lama; perubahan HPP biasa berlaku sejak tanggal yang dipilih.
+          const wasEmpty = !(h.h || []).some(y => y.v);
+          if (wasEmpty && x.v) nh.h = [{ f: '2000-01-01', v: x.v }];
+          else if (hppAt(S, x.code, '9999') !== x.v) { const f = first ? '2000-01-01' : from; nh.h = nh.h.filter(y => y.f !== f).concat([{ f, v: x.v }]).sort((a, b) => a.f < b.f ? -1 : 1); }
         }
         if (JSON.stringify(nh) === before) continue;
         if (!(x.code in B.prev.hpp)) B.prev.hpp[x.code] = clone(h);
