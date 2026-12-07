@@ -127,7 +127,7 @@ body.r-viewer [data-need=edit],body:not(.r-admin) [data-need=admin]{display:none
   <aside class="side">
     <img src="logo-cream.png" alt="Ronaya">
     <nav class="nav" id="nav"></nav>
-    <div class="foot">Keuangan Ronaya · TikTok Shop &amp; Shopee<br>Versi 7 Des 2026 (3)</div>
+    <div class="foot">Keuangan Ronaya · TikTok Shop &amp; Shopee</div>
   </aside>
   <div>
     <div class="top">
@@ -788,7 +788,7 @@ function render() {
   $('#nav').innerHTML = ROUTES.filter(r => !r[2] || r[2] === ROLE).map(([k, t]) => `<a href="#${k}" class="${k === route ? 'on' : ''}">${icon(k)}<span>${t}</span>${k === 'temuan' && nh ? `<span class="dot">${nh}</span>` : ''}</a>`).join('');
   const h = holds(chk(cur)).length;
   const RB = real();
-  $('#status').innerHTML = `<a href="#keuangan" style="text-decoration:none;margin-right:10px" title="Saldo saat ini, tidak tergantung bulan"><span class="pill ok">Rekening ${rp(RB.rek)} · Kas ${rp(RB.kas)}</span></a>` + (!hasFin(cur) && !locked(cur) ? '<span class="pill lock">Belum ada data bulan ini</span>' : locked(cur) ? '<span class="pill lock">Sudah tutup buku</span>' : h ? `<a href="#temuan" style="text-decoration:none"><span class="pill hold">${h} perlu dicek</span></a>` : '<span class="pill ok">Semua data cocok</span>');
+  $('#status').innerHTML = `<span class="small muted" style="margin-right:10px;white-space:nowrap">${APP_VER}</span><a href="#keuangan" style="text-decoration:none;margin-right:10px" title="Saldo saat ini, tidak tergantung bulan"><span class="pill ok">Rekening ${rp(RB.rek)} · Kas ${rp(RB.kas)}</span></a>` + (!hasFin(cur) && !locked(cur) ? '<span class="pill lock">Belum ada data bulan ini</span>' : locked(cur) ? '<span class="pill lock">Sudah tutup buku</span>' : h ? `<a href="#temuan" style="text-decoration:none"><span class="pill hold">${h} perlu dicek</span></a>` : '<span class="pill ok">Semua data cocok</span>');
   document.body.className = 'r-' + ROLE;
   const v = VIEWS[route] || vDash;
   $('#view').innerHTML = (flash ? `<div class="msg ${flash.ok ? 'ok' : ''}" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"><span>${esc(flash.t)}</span>${flash.a ? `<button class="ghost sm" data-act="${esc(flash.a.act)}">${esc(flash.a.label)}</button>` : ''}</div>` : '') + v();
@@ -1450,6 +1450,7 @@ async function restore(file) {
   } catch (e) { note('Pemulihan gagal: ' + (e && e.message || e)); }
   busy = false; render();
 }
+const APP_VER = 'Versi 7 Des 2026 (4)';
 let logout = () => {};
 
 /* ---- aksi ---- */
