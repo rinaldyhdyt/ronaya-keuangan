@@ -507,7 +507,9 @@ function laba(S, m, ch = 'all') {
   }
   for (const a of Object.values(S.ads)) if (M(a.d) === m && inCh(a)) R.ads += a.cost;
   for (const w of Object.values(S.wd)) if (M(w.d) === m && w.ty === 'IklanTopup' && inCh(w)) R.danaIklan += w.amt;
-  if (ch === 'all') for (const e of entriesIn(S, m).concat(recurringIn(S, m))) if (e.k === 'biaya') { R.opex += e.amt; R.opexBy[e.cat] = (R.opexBy[e.cat] || 0) + e.amt; }
+  // Biaya operasional masuk ke bulan bebannya (bm, mis. gaji November yang dibayar 3 Desember); kalau kosong, bulan tanggalnya.
+  const opexEnt = Object.values(S.ent || {}).filter(e => e.k === 'biaya' && (e.bm || M(e.d)) === m);
+  if (ch === 'all') for (const e of opexEnt.concat(recurringIn(S, m))) if (e.k === 'biaya') { R.opex += e.amt; R.opexBy[e.cat] = (R.opexBy[e.cat] || 0) + e.amt; }
   R.kotor = R.sales + R.other + R.otherCost - R.hpp;
   R.net = R.kotor - R.ads - R.opex;
   return R;
@@ -659,9 +661,37 @@ function checks(S, m) {
   if (L.ads && gap >= 1) add('info', 'adsgap:' + m, 'Belanja iklan lebih besar dari dana yang tercatat', 'Iklan ' + L.ads + ', dari saldo marketplace ' + (-L.danaIklan) + ', top-up dari rekening ' + topup + ', dari modal ' + modalIklan + ', belum diketahui ' + gap + '. Bisa juga karena sisa saldo iklan bulan lalu.', null);
   return out;
 }
+/* ===== Pesanan per tanggal pesanan & dana belum cair ===== */
+const isBatal = st => /batal|cancel/i.test(st || '');
+function pesanan(S, m) {
+  const paid = {};   // id pesanan -> jumlah cair (baris penjualan)
+  for (const r of Object.values(S.fin)) if (cls(S, r.ty) === 'penjualan') paid[r.id] = (paid[r.id] || 0) + r.amt;
+  const holdEst = {}; for (const h of (S.hold && S.hold.rows) || []) holdEst[h.id] = h.est;
+  const ratio = {}; // rasio uang cair ÷ nilai pesanan, per marketplace, dari pesanan yang sudah cair
+  const one = o => { let sub = 0, pcs = 0, hpp = 0, hppMiss = 0; for (const l of o.l) { const net = l.q - l.rq; if (net <= 0) continue; pcs += net; sub += l.q ? l.sub * net / l.q : 0; const c = codeOf(S, l.sku), h = c ? hppAt(S, c, o.cd) : 0; if (h) hpp += net * h; else hppMiss += net; } return { sub, pcs, hpp, hppMiss }; };
+  const acc = {}; for (const o of Object.values(S.ord)) { if (isBatal(o.st) || !(o.id in paid)) continue; const ch = o.mk || 'tt', a = acc[ch] || (acc[ch] = [0, 0]), x = one(o); a[0] += paid[o.id]; a[1] += x.sub; }
+  for (const ch of ['tt', 'sp']) ratio[ch] = acc[ch] && acc[ch][1] > 0 ? acc[ch][0] / acc[ch][1] : 0.8;
+  const blank = () => ({ n: 0, batal: 0, pcs: 0, sub: 0, cairN: 0, cair: 0, pendN: 0, pend: 0, hpp: 0, hppMiss: 0, ads: 0 });
+  const R = { tt: blank(), sp: blank(), ratio, last: '', all: { tt: { n: 0, v: 0 }, sp: { n: 0, v: 0 } } };
+  for (const o of Object.values(S.ord)) {
+    const ch = o.mk === 'sp' ? 'sp' : 'tt';
+    if (o.cd > R.last) R.last = o.cd;
+    const batal = isBatal(o.st), x = one(o), cair = o.id in paid;
+    const est = cair ? 0 : (ch === 'tt' && holdEst[o.id] != null ? holdEst[o.id] : x.sub * ratio[ch]);
+    if (!batal && !cair && x.pcs > 0) { R.all[ch].n++; R.all[ch].v += est; }
+    if (M(o.cd) !== m) continue;
+    const t = R[ch];
+    if (batal) { t.batal++; continue; }
+    t.n++; t.pcs += x.pcs; t.sub += x.sub; t.hpp += x.hpp; t.hppMiss += x.hppMiss;
+    if (cair) { t.cairN++; t.cair += paid[o.id]; } else if (x.pcs > 0) { t.pendN++; t.pend += est; }
+  }
+  for (const a of Object.values(S.ads)) if (M(a.d) === m) R[chOf(a) === 'sp' ? 'sp' : 'tt'].ads += a.cost;
+  for (const ch of ['tt', 'sp']) { const t = R[ch]; t.est = t.cair + t.pend - t.hpp - t.ads; }
+  return R;
+}
 function holds(list) { return list.filter(c => c.lvl === 'tahan' && !c.ack); }
 
-if (typeof module !== 'undefined') module.exports = { ledger, offTotal, modalSum, AWAL_CATS, detect, laba, produk, cum, checks, holds, hppAt, N, D, M, nextM, TX_DEFAULT, parseSpAds };
+if (typeof module !== 'undefined') module.exports = { pesanan, ledger, offTotal, modalSum, AWAL_CATS, detect, laba, produk, cum, checks, holds, hppAt, N, D, M, nextM, TX_DEFAULT, parseSpAds };
 /* ===== END LOGIC ===== */
 
 const BASE = 'data/ronaya';
@@ -803,10 +833,33 @@ function barRows(rows, max, cls = '') {
 }
 
 /* ---- Ringkasan ---- */
+function ordCard(m, R, Ro) {
+  const P = pesanan(S, m), t = P.tt, sp = P.sp;
+  if (!t.n && !sp.n && !t.batal && !sp.batal) return `<div class="card"><h2>Pesanan &amp; dana belum cair <small>${esc(mName(m))}</small></h2><p class="muted" style="margin:0">Belum ada pesanan bulan ini. Import file Pesanan TikTok dan Shopee untuk melihat pesanan yang sudah dan belum cair.</p></div>`;
+  const offK = Ro ? Ro.kotor : 0, opex = R ? R.opex : 0;
+  const g = k => t[k] + sp[k];
+  const row = (label, a, b, c, cls2, note) => `<tr${cls2 ? ` class="${cls2}"` : ''}><td>${label}${note ? `<div class="small muted">${note}</div>` : ''}</td><td class="n">${a}</td><td class="n">${b}</td><td class="n">${c}</td></tr>`;
+  const cnt = (n, v) => `${n} pesanan${v != null ? `<div class="small">${rp(v)}</div>` : ''}`;
+  const miss = g('hppMiss');
+  const estAll = t.est + sp.est + offK - opex;
+  return `<div class="card"><h2>Pesanan &amp; dana belum cair <small>${esc(mName(m))}, dilihat dari tanggal pesanan</small></h2>
+  <p class="small muted" style="margin:0 0 12px;max-width:75ch">Laba bersih di atas hanya menghitung uang yang <b>sudah cair</b>. Tabel ini melihat semua pesanan yang <b>masuk</b> bulan ini, termasuk yang belum cair, supaya terlihat perkiraan hasil akhirnya. Angka "belum cair" adalah perkiraan: TikTok memakai file Dana belum cair, sisanya dihitung dari rata-rata pesanan yang sudah cair.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th></th><th class="n">TikTok</th><th class="n">Shopee</th><th class="n">Gabungan</th></tr></thead><tbody>
+  ${row('Pesanan masuk', `${t.n} pesanan<div class="small">${t.pcs} pcs</div>`, `${sp.n} pesanan<div class="small">${sp.pcs} pcs</div>`, `${g('n')} pesanan<div class="small">${g('pcs')} pcs</div>`, '', 'Tidak termasuk yang dibatalkan')}
+  ${row('Dibatalkan', t.batal + ' pesanan', sp.batal + ' pesanan', g('batal') + ' pesanan')}
+  ${row('Sudah cair', cnt(t.cairN, t.cair), cnt(sp.cairN, sp.cair), cnt(g('cairN'), g('cair')), '', 'Sudah masuk ke saldo marketplace')}
+  ${row('Belum cair (perkiraan)', cnt(t.pendN, t.pend), cnt(sp.pendN, sp.pend), cnt(g('pendN'), g('pend')), '', 'Masih dikirim atau menunggu dana dilepas')}
+  ${row('HPP pesanan', rp(-t.hpp), rp(-sp.hpp), rp(-g('hpp')), '', miss ? miss + ' pcs belum ada HPP-nya (dihitung 0)' : '')}
+  ${row('Iklan bulan ini', rp(-t.ads), rp(-sp.ads), rp(-g('ads')))}
+  ${row('<b>Perkiraan laba pesanan</b>', `<b class="${cl(t.est)}">${rp(t.est)}</b>`, `<b class="${cl(sp.est)}">${rp(sp.est)}</b>`, `<b class="${cl(t.est + sp.est)}">${rp(t.est + sp.est)}</b>`, '', 'Uang cair + perkiraan belum cair − HPP − iklan, sebelum biaya operasional')}
+  </tbody></table></div>
+  <p style="margin:14px 0 0">Kalau semua pesanan bulan ini cair, perkiraan laba bersih ${esc(mName(m))} sekitar <b class="${cl(estAll)}">${rp(estAll)}</b><span class="small muted"> (${offK ? 'termasuk offline ' + rp(offK) + ', ' : ''}setelah biaya operasional ${rp(-opex)})</span>.</p>
+  <p class="small muted" style="margin:10px 0 0">Dana belum cair dari semua bulan: TikTok ${P.all.tt.n} pesanan ≈ ${rp(P.all.tt.v)} · Shopee ${P.all.sp.n} pesanan ≈ ${rp(P.all.sp.v)}. Data pesanan terakhir: ${P.last ? esc(P.last) : '–'}${S.hold && S.hold.at ? ' · file Dana belum cair TikTok diunduh ' + esc(S.hold.at) : ''}. Import file Pesanan terbaru supaya angka ini ikut terbaru.</p></div>`;
+}
 function vDash() {
   if (!Object.keys(S.fin).length) return `<div class="card empty"><h1 style="margin:0;font-size:26px">Selamat datang di Keuangan Ronaya</h1><p class="muted">Tiga langkah untuk laporan pertama:</p><ol><li>Ekspor file Keuangan, Pesanan, dan Iklan dari TikTok Shop dan Shopee.</li><li>Tarik semua file, ditambah spreadsheet HPP, ke halaman Import data.</li><li>Selesaikan temuan, lalu tutup buku.</li></ol><p><a href="#import"><button>Mulai import</button></a></p></div>`;
   const m = cur, R = L_(m), C = cum(S, m), h = holds(chk(m)), Rt = L_(m, 'tt'), Rs = L_(m, 'sp'), Ro = L_(m, 'off');
-  if (!hasFin(m) && !locked(m)) return head(esc(mName(m)), 'Belum ada transaksi cair di bulan ini.') + `<div class="card empty"><p>Import file Keuangan bulan ini untuk melihat labanya.</p><a href="#import"><button>Ke Import data</button></a></div>`;
+  if (!hasFin(m) && !locked(m)) return head(esc(mName(m)), 'Belum ada transaksi cair di bulan ini.') + `<div class="card empty"><p>Import file Keuangan bulan ini untuk melihat labanya.</p><a href="#import"><button>Ke Import data</button></a></div>` + ordCard(m, R, Ro);
   const base = Math.max(1, R.sales + R.other);
   const fl = [['Penjualan bersih', R.sales + R.other, ''], ['HPP', -R.hpp, 'c'], ['Iklan', -R.ads, 'c'], ['Biaya operasional', -R.opex, 'c']];
   const ms = months().filter(x => hasFin(x) || locked(x)).sort().slice(-12);
@@ -824,6 +877,7 @@ function vDash() {
     <div class="kpi"><small>Kas tunai</small><b>${rp(C.kas)}</b><span>Dari penjualan offline</span></div>
     <div class="kpi"><small>Dana belum cair TikTok</small><b>${S.hold ? rp(hold) : '–'}</b><span>${S.hold ? S.hold.rows.length + ' transaksi' : 'Belum diimport'}</span></div>
   </div>
+  ${ordCard(m, R, Ro)}
   <div class="grid">
     <div class="card"><h2>Laba bersih per bulan</h2><table><tbody>${barRows(ms.map(x => [mName(x), L_(x).net]))}</tbody></table></div>
     <div class="card"><h2>Produk terlaris <small>${esc(mName(m))}, gabungan</small></h2><table><tbody>${(() => { const l = P_(m).list.filter(s => s.qty > 0).sort((a, b) => b.qty - a.qty).slice(0, 5), mx = Math.max(1, ...l.map(s => s.qty)); return l.map(s => `<tr><td>${esc(s.n)}</td><td class="n">${s.qty} pcs</td><td style="width:28%"><div class="bar"><i class="c" style="width:${(s.qty / mx * 100).toFixed(1)}%"></i></div></td></tr>`).join('') || '<tr><td class="muted">Belum ada pesanan.</td></tr>'; })()}</tbody></table><p class="small" style="margin:12px 0 0"><a href="#produk">Semua produk →</a></p></div>
@@ -1305,8 +1359,11 @@ function vMaster() {
   return head('Input &amp; master', 'Catat transaksi di luar marketplace dan atur data master.') + `<div class="seg" role="tablist">${Object.entries(tabs).map(([k, t]) => `<button class="${k === masterTab ? 'on' : ''}" data-act="mtab" data-t="${k}" role="tab" aria-selected="${k === masterTab}">${t}</button>`).join('')}</div>` + ({ input: mInput, rutin: mRutin, hpp: mHpp, sku: mSku, jenis: mJenis, set: mSet }[masterTab])();
 }
 function mInput() {
-  const m = cur, list = entriesIn(S, m).sort((a, b) => a.d < b.d ? 1 : -1), lk = locked(m);
-  const tot = k => list.filter(e => e.k === k).reduce((a, e) => a + e.amt, 0);
+  const m = cur, lk = locked(m);
+  const list = Object.entries(S.ent || {}).filter(([, e]) => M(e.d) === m || e.bm === m).map(([id, e]) => Object.assign({ id }, e)).sort((a, b) => a.d < b.d ? 1 : -1);
+  const tot = k => list.filter(e => e.k === k && (k !== 'biaya' ? M(e.d) === m : (e.bm || M(e.d)) === m)).reduce((a, e) => a + e.amt, 0);
+  const bmNote = e => e.k !== 'biaya' ? '' : e.bm && e.bm !== M(e.d) ? `<div class="small muted">Biaya ${esc(mName(e.bm))}${M(e.d) === m ? '' : ', dibayar ' + esc(e.d)}</div>` : '';
+  const bmBtn = e => { if (e.k !== 'biaya' || M(e.d) !== m) return ''; const pm = prevM(M(e.d)); return e.bm ? `<button class="ghost sm" data-need="edit" data-act="entbm" data-id="${esc(e.id)}" data-bm="">Kembalikan ke ${esc(mName(M(e.d)))}</button>` : `<button class="ghost sm" data-need="edit" data-act="entbm" data-id="${esc(e.id)}" data-bm="${pm}">Jadikan biaya ${esc(mName(pm))}</button>`; };
   return `<div class="card" data-need="edit"><h2>Catat transaksi</h2>
   <form id="entform" data-k="${kindSel}">
    <div class="seg" id="kseg">${KFORM.map(k => [k, KINDS[k]]).map(([k, t]) => `<button type="button" class="${k === kindSel ? 'on' : ''}" data-kind="${k}">${t}</button>`).join('')}</div>
@@ -1314,6 +1371,7 @@ function mInput() {
    <div class="form">
     <label>Tanggal<input type="date" id="e_d" value="${m === M(today()) ? today() : m + '-01'}" required></label>
     <label data-for="biaya">Kategori<select id="e_c">${S.cats.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
+    <label data-for="biaya">Biaya untuk bulan<input type="month" id="e_bm" title="Isi kalau biaya ini untuk bulan lain, mis. gaji November yang dibayar Desember. Kosongkan kalau sama dengan bulan tanggal."></label>
     <label data-for="modal">Sumber<select id="e_s">${Object.entries(MODAL_SRC).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
     <label data-for="modal">Tujuan<select id="e_t"><option value="umum">Umum</option><option value="iklan">Top-up iklan</option></select></label>
     <label data-for="awal">Kategori<select id="e_w">${Object.keys(AWAL_CATS).map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
@@ -1324,7 +1382,7 @@ function mInput() {
    </div></form>${lk ? '<p class="small neg" style="margin:10px 0 0">Bulan ini sudah tutup buku.</p>' : ''}</div>
   <div class="kpis">${KFORM.map(k => [k, KINDS[k]]).map(([k, t]) => `<div class="kpi"><small>${t}</small><b>${rp(tot(k))}</b></div>`).join('')}</div>
   <div class="card"><h2>Transaksi ${esc(mName(m))} <small>${list.length} catatan, belum termasuk biaya rutin</small></h2>
-  ${list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Tanggal</th><th>Jenis</th><th>Kategori</th><th>Catatan</th><th class="n">Nominal</th><th>Oleh</th><th></th></tr></thead><tbody>${list.map(e => `<tr><td>${esc(e.d)}</td><td>${esc(KINDS[e.k])}</td><td>${esc(entCat(e))}</td><td>${esc(e.note)}</td><td class="n">${rp(e.amt)}</td><td class="small muted">${esc(e.by || '')}</td><td class="n">${lk ? '' : `<button class="ghost sm" data-need="edit" data-act="delent" data-id="${esc(e.id)}">Hapus</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada transaksi bulan ini.</p>'}</div>`;
+  ${list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Tanggal</th><th>Jenis</th><th>Kategori</th><th>Catatan</th><th class="n">Nominal</th><th>Oleh</th><th></th></tr></thead><tbody>${list.map(e => `<tr><td>${esc(e.d)}</td><td>${esc(KINDS[e.k])}</td><td>${esc(entCat(e))}${bmNote(e)}</td><td>${esc(e.note)}</td><td class="n">${rp(e.amt)}</td><td class="small muted">${esc(e.by || '')}</td><td class="n">${lk || M(e.d) !== m ? '' : `${bmBtn(e)}<button class="ghost sm" data-need="edit" data-act="delent" data-id="${esc(e.id)}">Hapus</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Belum ada transaksi bulan ini.</p>'}</div>`;
 }
 function mRutin() {
   const list = Object.entries(S.rec).sort((a, b) => a[1].from < b[1].from ? 1 : -1);
@@ -1450,7 +1508,7 @@ async function restore(file) {
   } catch (e) { note('Pemulihan gagal: ' + (e && e.message || e)); }
   busy = false; render();
 }
-const APP_VER = 'Versi 7 Des 2026 (4)';
+const APP_VER = 'Versi 7 Des 2026 (6)';
 let logout = () => {};
 
 /* ---- aksi ---- */
@@ -1495,6 +1553,7 @@ document.addEventListener('click', e => {
   if (a === 'lock') guard(async () => { const m = b.dataset.m; if (holds(checks(S, m)).length) throw new Error('masih ada temuan berstatus Tahan'); const cs = ['all', 'tt', 'sp', 'off'], labaCh = {}, produkCh = {}; for (const c of cs) { labaCh[c] = laba(S, m, c); produkCh[c] = produk(S, m, c); } const snap = { m, by: ME, at: new Date().toISOString(), labaCh, produkCh }; await put(BASE + '/lock/' + m, snap); S.locks[m] = snap; note(mName(m) + ' sudah tutup buku. Angkanya tidak akan berubah lagi.', true); });
   if (a === 'unlock') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin? Klik lagi'; return; } guard(async () => { const m = b.dataset.m; if (!isAdmin()) throw new Error('hanya admin yang bisa membuka kunci'); await del(BASE + '/lock/' + m); delete S.locks[m]; note('Kunci ' + mName(m) + ' dibuka; angkanya dihitung ulang dari data.', true); }); }
   if (a === 'delent') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Yakin?'; return; } guard(async () => { const id = b.dataset.id, x = S.ent[id]; delete S.ent[id]; await saveDocs(new Set(['ent|' + M(x.d)])); lastDel = { kind: 'ent', id, x }; note('Dihapus: ' + KINDS[x.k] + ' ' + rp(x.amt) + (x.note ? ' (' + x.note + ')' : '') + '.', true, { act: 'restoredel', label: 'Kembalikan' }); }); }
+  if (a === 'entbm') guard(async () => { const x = S.ent[b.dataset.id], bm = b.dataset.bm, tgt = bm || x.bm; if (tgt && locked(tgt)) throw new Error(mName(tgt) + ' sudah tutup buku'); if (bm) x.bm = bm; else delete x.bm; await saveDocs(new Set(['ent|' + M(x.d)])); note(bm ? 'Biaya ' + rp(x.amt) + ' sekarang dihitung di ' + mName(bm) + '. Tanggal bayarnya tetap ' + x.d + '.' : 'Biaya dikembalikan ke ' + mName(M(x.d)) + '.', true); });
   if (a === 'recstop') guard(async () => { S.rec[b.dataset.id].to = cur; await cfgSave('rec', { r: S.rec }); note('Biaya rutin berhenti setelah ' + mName(cur) + '.', true); });
   if (a === 'recchg') guard(async () => { const id = b.dataset.id, r = S.rec[id], v = amount(document.querySelector(`[data-recin="${CSS.escape(id)}"]`).value); if (!v) throw new Error('isi nominal baru'); if (r.from >= cur) r.amt = v; else { r.to = prevM(cur); S.rec[uid()] = { cat: r.cat, note: r.note, amt: v, from: cur, to: '' }; } await cfgSave('rec', { r: S.rec }); note('Nominal diubah mulai ' + mName(cur) + '.', true); });
 });
@@ -1520,8 +1579,9 @@ document.addEventListener('submit', e => {
     if (!d || !amt) throw new Error('isi tanggal dan nominal');
     if (locked(M(d))) throw new Error(mName(M(d)) + ' sudah tutup buku');
     const ent = { d, k, amt, note: T($('#e_n').value), by: ME };
+    if (k === 'biaya') { const bm = $('#e_bm').value; if (bm && bm !== M(d)) { if (locked(bm)) throw new Error(mName(bm) + ' sudah tutup buku'); ent.bm = bm; } }
     if (k === 'modal') { ent.tuj = $('#e_t').value; ent.src = $('#e_s').value; } else if (k === 'biaya') ent.cat = $('#e_c').value; else if (k === 'topup') ent.mk = $('#e_p').value; else if (k === 'awal') ent.cat = $('#e_w').value;
-    S.ent[uid()] = ent; await saveDocs(new Set(['ent|' + M(d)])); note('Tersimpan: ' + KINDS[k] + ' ' + rp(amt) + '.', true);
+    S.ent[uid()] = ent; await saveDocs(new Set(['ent|' + M(d)])); note('Tersimpan: ' + KINDS[k] + ' ' + rp(amt) + (ent.bm ? ', dihitung sebagai biaya ' + mName(ent.bm) : '') + '.', true);
   });
   if (f.id === 'offform') guard(offSave);
   if (f.id === 'adjform') guard(async () => {
