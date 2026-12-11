@@ -663,8 +663,13 @@ function checks(S, m) {
     if (Math.abs(diff) >= 1) add('tahan', 'sum:' + k + ':' + Math.round(diff), 'Ringkasan ' + CH[c] + ' ≠ detail (' + s.from + ' s.d. ' + s.to + ')', 'Ringkasan ' + s.total + ', jumlah detail ' + t + ', selisih ' + diff + '. Aplikasi memakai detail.', { kind: 'ack' });
   }
   for (const c of ['tt', 'sp']) {
-    const wdM = Object.values(S.wd).filter(w => chOf(w) === c && M(w.d) === m && (c === 'tt' ? w.ty !== 'Withdrawal' : w.ty === 'Earnings'));
-    const finM = Object.values(S.fin).filter(r => chOf(r) === c && M(r.sd) === m);
+    // Bandingkan hanya sampai tanggal terakhir yang dimiliki KEDUA file, supaya file yang diunduh di hari berbeda tidak dianggap selisih.
+    let lastW = '', lastF = '';
+    for (const w of Object.values(S.wd)) if (chOf(w) === c && w.d > lastW) lastW = w.d;
+    for (const r of Object.values(S.fin)) if (chOf(r) === c && r.sd > lastF) lastF = r.sd;
+    const cut = lastW < lastF ? lastW : lastF;
+    const wdM = Object.values(S.wd).filter(w => chOf(w) === c && M(w.d) === m && w.d <= cut && (c === 'tt' ? w.ty !== 'Withdrawal' : w.ty === 'Earnings'));
+    const finM = Object.values(S.fin).filter(r => chOf(r) === c && M(r.sd) === m && r.sd <= cut);
     if (wdM.length && finM.length) {
       const a = wdM.reduce((x, w) => x + w.amt, 0), b = finM.reduce((x, r) => x + r.amt, 0);
       if (Math.abs(a - b) >= 1) add('tahan', (c === 'tt' ? 'wd:' : 'wd:sp:') + m + ':' + Math.round(a - b), 'Riwayat saldo ' + CH[c] + ' ≠ detail penghasilan', 'Riwayat saldo ' + a + ', detail ' + b + ', selisih ' + (a - b) + '.', { kind: 'ack' });
@@ -1665,7 +1670,7 @@ async function restore(file) {
   } catch (e) { note('Pemulihan gagal: ' + (e && e.message || e)); }
   busy = false; render();
 }
-const APP_VER = 'Versi 8 Des 2026 (2)';
+const APP_VER = 'Versi 11 Des 2026';
 let logout = () => {};
 
 /* ---- aksi ---- */
